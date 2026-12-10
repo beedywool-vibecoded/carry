@@ -210,7 +210,7 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
                     <LoadSwap :ready="versions !== null">
                         <template #skeleton><SkeletonBlock kind="rows" :count="4" /></template>
                         <p v-if="!versions?.length" class="muted small none">
-                            Older saves show up here once something changes.
+                            Older copies show up here once something changes.
                         </p>
                         <div v-for="v in versions" :key="v.id" class="setting who">
                             <Icon :name="REASON_ICONS[v.reason]" :size="20" class="muted" />

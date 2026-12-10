@@ -13,7 +13,7 @@ a save on the storage is the same file as on the device.
 | Word        | Meaning                                                                                       |
 | ----------- | --------------------------------------------------------------------------------------------- |
 | **Storage** | The one place all devices meet: Google Drive (`drive`) or Nextcloud (`nextcloud`)             |
-| **Sync**    | One game or folder kept the same everywhere ("RetroArch saves"). Has an id, a name, a preset  |
+| **Sync**    | One folder kept the same everywhere ("RetroArch saves"). Has an id, a name, a preset          |
 | **Folder**  | Where a sync lives on one device. Each device picks its own (or the preset finds it)          |
 | **Version** | An older copy of some files of a sync, kept on the storage so it can be restored              |
 | **Base**    | What a device last saw in agreement with the storage, per file: the starting point of a merge |

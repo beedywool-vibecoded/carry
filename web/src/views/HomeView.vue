@@ -29,9 +29,9 @@ const last = computed(() => Math.max(0, ...here.value.map((x) => x.lastSync)));
 const summary = computed(() => {
     const n = here.value.length;
     if (!n) return '';
-    const games = n === 1 ? '1 game' : `${n} games`;
-    if (s.value.busy) return `${games}, syncing`;
-    return last.value ? `${games}, synced ${ago(last.value)}` : games;
+    const folders = n === 1 ? '1 folder' : `${n} folders`;
+    if (s.value.busy) return `${folders}, syncing`;
+    return last.value ? `${folders}, synced ${ago(last.value)}` : folders;
 });
 
 const syncing = ref(false);
@@ -65,7 +65,7 @@ async function setUp(x: SyncInfo) {
         </template>
         <template v-else>
             <div class="page-title">
-                <h1>Games</h1>
+                <h1>Folders</h1>
                 <span class="muted">{{ summary }}</span>
                 <div v-if="here.length" class="acts">
                     <button type="button" class="btn btn-tonal st" :disabled="syncing || s.busy" @click="syncAll">
@@ -84,10 +84,10 @@ async function setUp(x: SyncInfo) {
 
             <section v-if="!s.syncs.length" class="card empty">
                 <AppMark :size="72" />
-                <h2>No games yet</h2>
-                <p class="muted">Add a game, and its saves follow you on every device.</p>
+                <h2>No folders yet</h2>
+                <p class="muted">Add a folder, and its files follow you on every device.</p>
                 <button type="button" class="btn btn-filled btn-lg st" @click="add">
-                    <Icon name="plus" :size="18" /> Add a game
+                    <Icon name="plus" :size="18" /> Add a folder
                 </button>
             </section>
 
@@ -121,7 +121,7 @@ async function setUp(x: SyncInfo) {
             </Collapse>
         </template>
 
-        <M3Fab icon="plus" label="Add a game" :show="Boolean(s.storage) && s.syncs.length > 0" @click="add" />
+        <M3Fab icon="plus" label="Add a folder" :show="Boolean(s.storage) && s.syncs.length > 0" @click="add" />
         <AddSyncDialog v-model="addOpen" :setup="setupFor" />
     </div>
 </template>

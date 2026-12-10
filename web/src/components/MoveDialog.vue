@@ -43,7 +43,7 @@ async function move() {
     <M3Dialog v-model="open" :title="`Move to ${STORAGE_NAMES[to]}`" :no-close="moving">
         <div class="body">
             <p>
-                Your games and their versions are copied to {{ STORAGE_NAMES[to] }}. The copy on
+                Your folders and their versions are copied to {{ STORAGE_NAMES[to] }}. The copy on
                 {{ STORAGE_NAMES[from] }} stays.
             </p>
             <template v-if="to === 'nextcloud'">

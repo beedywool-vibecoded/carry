@@ -133,7 +133,7 @@ async function save() {
 function back() {
     step.value = step.value === 'where' && preset.value?.kind === 'ludusavi' ? 'pc' : 'what';
 }
-const title = computed(() => (props.setup ? `Set up ${props.setup.name}` : 'Add a game'));
+const title = computed(() => (props.setup ? `Set up ${props.setup.name}` : 'Add a folder'));
 const hint = computed(() => {
     if (blocked.value) return preset.value?.moveHint || 'Android keeps this folder from other apps.';
     if (!folder.value) return preset.value?.pickHint || 'Pick the folder to keep in sync.';
@@ -173,10 +173,22 @@ const hint = computed(() => {
 
         <TabPanels :panel="step">
             <div v-if="step === 'what'" key="what" class="steps">
-                <div v-if="detected === null" class="wait"><ShapeLoader contained label="Looking for games" /></div>
+                <div v-if="detected === null" class="wait"><ShapeLoader contained label="Looking around" /></div>
                 <template v-else>
+                    <section class="group">
+                        <div class="linked">
+                            <button type="button" class="list-row pick st" @click="choose(null)">
+                                <Icon name="folder" :size="20" />
+                                <span class="grow">
+                                    <span class="name">Any folder</span>
+                                    <span class="muted small">Pick it yourself.</span>
+                                </span>
+                                <Icon name="chevronRight" :size="20" />
+                            </button>
+                        </div>
+                    </section>
                     <section v-if="found.length" class="group">
-                        <div class="sec-label"><Icon name="found" :size="18" /> Found here</div>
+                        <div class="sec-label"><Icon name="found" :size="18" /> Game saves found here</div>
                         <div class="linked">
                             <button
                                 v-for="f in found"
@@ -196,7 +208,7 @@ const hint = computed(() => {
                     </section>
                     <section class="group">
                         <div class="sec-label">
-                            <Icon name="game" :size="18" /> {{ found.length ? 'More games' : 'Games' }}
+                            <Icon name="game" :size="18" /> {{ found.length ? 'More game saves' : 'Game saves' }}
                         </div>
                         <div class="linked">
                             <button
@@ -213,24 +225,11 @@ const hint = computed(() => {
                                 </span>
                                 <Icon name="chevronRight" :size="20" />
                             </button>
-                        </div>
-                    </section>
-                    <section class="group">
-                        <div class="sec-label"><Icon name="folder" :size="18" /> Something else</div>
-                        <div class="linked">
                             <button v-if="linux" type="button" class="list-row pick st" @click="openPc">
                                 <Icon name="pc" :size="20" />
                                 <span class="grow">
                                     <span class="name">Steam or PC game</span>
                                     <span class="muted small">Find its saves by name.</span>
-                                </span>
-                                <Icon name="chevronRight" :size="20" />
-                            </button>
-                            <button type="button" class="list-row pick st" @click="choose(null)">
-                                <Icon name="folder" :size="20" />
-                                <span class="grow">
-                                    <span class="name">Any folder</span>
-                                    <span class="muted small">Pick it yourself.</span>
                                 </span>
                                 <Icon name="chevronRight" :size="20" />
                             </button>

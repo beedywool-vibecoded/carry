@@ -12,7 +12,7 @@ export const router = createRouter({
             path: '/sync/:id',
             name: 'sync',
             component: () => import('./views/SyncView.vue'),
-            meta: { title: 'Game' },
+            meta: { title: 'Folder' },
         },
         {
             path: '/settings/:tab?',

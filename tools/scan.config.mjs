@@ -23,7 +23,7 @@ export default {
                 name: 'add-game',
                 path: '/',
                 run: async (p) => {
-                    await click(p, p.getByRole('button', { name: 'Add a game' }).first());
+                    await click(p, p.getByRole('button', { name: 'Add a folder' }).first());
                     await p.waitForTimeout(900);
                     await click(p, p.getByRole('button', { name: /PPSSPP/ }).first());
                     await settle(p);

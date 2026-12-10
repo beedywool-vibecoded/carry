@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The first thing Carry asks: where your saves meet. Google Drive or Nextcloud, the same on every
+// The first thing Carry asks: where your files meet. Google Drive or Nextcloud, the same on every
 // device. While the browser's sign-in is open, the pressed button waits with a loader.
 import { ref } from 'vue';
 import Icon from '@beedywool/kit/components/Icon.vue';
@@ -28,7 +28,7 @@ async function nextcloud(server: string) {
 <template>
     <section class="card empty connect">
         <AppMark :size="72" />
-        <h2>Your saves, on every device</h2>
+        <h2>Your files, on every device</h2>
         <p class="muted">Pick where they meet. Use the same one on all your devices.</p>
         <div class="choices">
             <button type="button" class="btn btn-filled btn-lg st" :disabled="busy !== null" @click="drive">

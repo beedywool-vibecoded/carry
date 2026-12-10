@@ -16,7 +16,7 @@ const TEXT: Record<keyof Access, { icon: 'folderOpen' | 'bell' | 'battery'; titl
     notifications: {
         icon: 'bell',
         title: 'Carry needs notifications.',
-        hint: 'To watch your saves in the background.',
+        hint: 'To watch your folders in the background.',
     },
     battery: { icon: 'battery', title: 'Battery saving stops Carry.', hint: 'Let it run in the background.' },
 };

@@ -92,7 +92,7 @@ await done(p);
 
 // Add a game
 p = await open('/');
-await p.getByRole('button', { name: 'Add a game' }).click();
+await p.getByRole('button', { name: 'Add a folder' }).click();
 await settle(p, 900);
 await shot(p, 'add-game', 'choose-360');
 await p
@@ -111,7 +111,7 @@ await settle(p);
 await shot(p, 'add-game', 'android-data-blocked-360');
 await done(p);
 p = await open('/', { ...WIDE, init: { platform: 'linux' } });
-await p.getByRole('button', { name: 'Add a game' }).first().click();
+await p.getByRole('button', { name: 'Add a folder' }).first().click();
 await settle(p, 900);
 await shot(p, 'add-game', 'choose-linux-1200');
 await p.getByRole('button', { name: /Steam or PC game/ }).click();

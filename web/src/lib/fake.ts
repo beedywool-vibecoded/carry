@@ -194,7 +194,7 @@ export function fakeBridge(): CarryBridge {
         }, ms);
     const find = (id: string) => {
         const s = st.syncs.find((x) => x.id === id);
-        if (!s) throw { code: 'io', message: 'This game is no longer in your library.' } satisfies BridgeError;
+        if (!s) throw { code: 'io', message: 'This folder is no longer in Carry.' } satisfies BridgeError;
         return s;
     };
     async function long(label: string, total: number) {

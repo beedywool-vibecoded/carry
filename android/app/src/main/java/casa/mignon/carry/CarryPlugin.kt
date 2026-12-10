@@ -31,6 +31,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -90,6 +91,7 @@ class CarryPlugin : Plugin() {
 
     private fun PluginCall.fail(e: Throwable) {
         val c = Engine.asCarry(e)
+        android.util.Log.w("Carry", "$methodName failed: ${c.code.id}: ${c.message}", e)
         reject(c.message, c.code.id)
     }
 
@@ -154,12 +156,19 @@ class CarryPlugin : Plugin() {
     private fun onGoogle(result: ActivityResult) {
         val (call, then) = googlePending ?: return
         googlePending = null
-        if (result.resultCode != Activity.RESULT_OK) {
-            return call.reject("The sign-in was cancelled.", ErrorCode.CANCELLED.id)
-        }
         Engine.executor.execute {
             try {
-                val r = Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(result.data)
+                // A closed page isn't always the person's cancel: Google puts its refusal in the
+                // result's data (a wrong client, a blocked account), so read it before calling it one.
+                val r = try {
+                    Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(result.data)
+                } catch (e: Throwable) {
+                    if (result.resultCode != Activity.RESULT_OK && (result.data == null || e !is ApiException)) {
+                        android.util.Log.w("Carry", "Google sign-in closed: result ${result.resultCode}", e)
+                        throw CarryException(ErrorCode.CANCELLED, "The sign-in was cancelled.")
+                    }
+                    throw DriveAuth.refused(e)
+                }
                 if (r.accessToken == null) throw CarryException(ErrorCode.AUTH, "Google Drive refused the sign-in. Connect again.")
                 finishDrive(call, then)
             } catch (e: Throwable) {

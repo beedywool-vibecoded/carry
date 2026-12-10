@@ -61,7 +61,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Watches the game save folders the person chose and syncs a changed save to their own cloud storage." />
+                android:value="Watches the folders the person chose and syncs a changed file to their own cloud storage." />
         </service>
 
         <!-- Starts the watcher or the schedule again after a reboot or an update -->

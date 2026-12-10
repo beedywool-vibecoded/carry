@@ -87,7 +87,7 @@ if [ -n "$appimage" ]; then
 [Desktop Entry]
 Type=Application
 Name=Carry
-Comment=Keeps game saves the same on every device
+Comment=Keeps your folders the same on every device
 Exec="$bin/carry" --tray
 Icon=casa.mignon.carry
 Terminal=false
@@ -98,7 +98,7 @@ DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Carry
-Comment=Keeps game saves the same on every device
+Comment=Keeps your folders the same on every device
 Exec="$bin/carry"
 Icon=casa.mignon.carry
 Terminal=false

@@ -20,7 +20,7 @@ export const MARK: KitMark = { glyph: 'carry' };
 
 /** Two sections: no hub */
 export const NAV: NavItem[] = [
-    { to: '/', label: 'Games', icon: 'carry' },
+    { to: '/', label: 'Folders', icon: 'carry' },
     { to: '/settings', label: 'Settings', icon: 'settings' },
 ];
 

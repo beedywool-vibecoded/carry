@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Carry
-Comment=Keeps game saves the same on every device
+Comment=Keeps your folders the same on every device
 Exec=carry --tray
 Icon=carry
 Terminal=false

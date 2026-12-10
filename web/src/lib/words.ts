@@ -21,7 +21,7 @@ export function stateText(x: SyncInfo, ago: (ms: number) => string): string {
 }
 
 export const REASONS: Record<Version['reason'], string> = {
-    replaced: 'Before a newer save',
+    replaced: 'Before a newer copy',
     removed: 'Deleted',
     conflict: 'Lost a conflict',
     restored: 'Before a restore',

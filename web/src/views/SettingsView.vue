@@ -29,7 +29,7 @@ const TABS = computed<SettingsTab[]>(() => [
 const set = (o: Partial<Settings>) => act(() => carry.setSettings(o));
 
 const WHEN: Option<When>[] = [
-    { value: 'change', label: 'When a save changes', hint: 'Right after you play.' },
+    { value: 'change', label: 'When a file changes', hint: 'Right after it changes.' },
     { value: 'schedule', label: 'On a schedule', hint: 'Every so often.' },
     { value: 'manual', label: 'Only when I tap Sync now', hint: 'Nothing in the background.' },
 ];
@@ -92,13 +92,13 @@ const ACCESS: {
     on: string;
     off: string;
 }[] = [
-    { kind: 'files', icon: 'folderOpen', label: 'Files', on: 'On.', off: 'Needed to read and write your saves.' },
+    { kind: 'files', icon: 'folderOpen', label: 'Files', on: 'On.', off: 'Needed to read and write your folders.' },
     {
         kind: 'notifications',
         icon: 'bell',
         label: 'Notifications',
         on: 'On.',
-        off: 'Needed to watch your saves in the background.',
+        off: 'Needed to watch your folders in the background.',
     },
     { kind: 'battery', icon: 'battery', label: 'Background', on: 'On.', off: 'Battery saving may stop syncs.' },
 ];

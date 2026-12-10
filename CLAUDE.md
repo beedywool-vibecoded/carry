@@ -1,12 +1,12 @@
 # Carry
 
-Carry keeps game saves (and any folder) the same on Android phones, Android handhelds and Linux PCs /
+Carry keeps any folder (documents, photos, game saves…) the same on Android phones, Android handhelds and Linux PCs /
 Steam Deck, through the person's **Google Drive** or **Nextcloud**: one storage at a time, with
 "Move to another storage". **No server**: each device talks to the storage itself. Files stay plain
 on the storage; a change on two devices keeps the newest and turns the other into a version (how
-many versions: Settings, shared by all devices). Syncing happens when a save changes, on a
-schedule, or only on Sync now (Settings, per device). Presets find the save folders of RetroArch and
-the usual emulators; Steam and PC games come from Ludusavi's list (Linux); any folder works too.
+many versions: Settings, shared by all devices). Syncing happens when a file changes, on a
+schedule, or only on Sync now (Settings, per device). Any folder works; presets find the save folders of RetroArch and
+the usual emulators; Steam and PC games come from Ludusavi's list (Linux).
 
 It is built like its siblings **Shield** and **Beacon** (`../shield`, `../beacon`): the UI is the
 owner's app template on the kit, **`@beedywool/kit`**, built from `web/`. **Read the kit's
@@ -35,17 +35,17 @@ Change a rule in docs/ first, then the fixtures, then **both** native sides and 
 
 ## Layout
 
-| Path                                                  | What                                                                                       |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `web/src/app.ts`, `main.ts`, `icons.ts`, `styles.css` | Name, mark (`backpack`), sections, theme; the kit's install (`pwa: false`, no sign-in)     |
-| `web/src/lib/native.ts`                               | Picks the bridge: Capacitor (Android), Tauri (Linux) or the fake (a plain browser)         |
-| `web/src/lib/fake.ts`                                 | The in-memory stand-in (dev, screenshots), `window.carryFake`, `window.carryFakeInit`      |
-| `web/src/lib/state.ts`, `words.ts`, `presets.ts`      | The status store and `act()`; shared words (states, storages, folders); presets for UI     |
-| `web/src/views/`                                      | Games (home), a game (`/sync/:id`: folder, versions, restore), Settings                    |
-| `web/src/components/`                                 | Connect card, Add a game dialog, sync card, notes (access, moved), server and move dialogs |
-| `android/`                                            | The Android app: see `android/README-android.md`                                           |
-| `linux/`                                              | carryd, the Tauri app, install script: see `linux/README-linux.md`                         |
-| `tools/screenshots.mjs`                               | Every page and dialog from the built UI with the fake bridge                               |
+| Path                                                  | What                                                                                         |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `web/src/app.ts`, `main.ts`, `icons.ts`, `styles.css` | Name, mark (`backpack`), sections, theme; the kit's install (`pwa: false`, no sign-in)       |
+| `web/src/lib/native.ts`                               | Picks the bridge: Capacitor (Android), Tauri (Linux) or the fake (a plain browser)           |
+| `web/src/lib/fake.ts`                                 | The in-memory stand-in (dev, screenshots), `window.carryFake`, `window.carryFakeInit`        |
+| `web/src/lib/state.ts`, `words.ts`, `presets.ts`      | The status store and `act()`; shared words (states, storages, folders); presets for UI       |
+| `web/src/views/`                                      | Folders (home), a folder (`/sync/:id`: where, versions, restore), Settings                   |
+| `web/src/components/`                                 | Connect card, Add a folder dialog, sync card, notes (access, moved), server and move dialogs |
+| `android/`                                            | The Android app: see `android/README-android.md`                                             |
+| `linux/`                                              | carryd, the Tauri app, install script: see `linux/README-linux.md`                           |
+| `tools/screenshots.mjs`                               | Every page and dialog from the built UI with the fake bridge                                 |
 
 ## Rules
 
