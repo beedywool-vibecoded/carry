@@ -1,0 +1,24 @@
+{
+    "name": "carry-tooling",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "lint": "eslint .",
+        "lint:fix": "eslint . --fix",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "jumpscan": "node node_modules/@beedywool/kit/tools/jumpscan.mjs",
+        "aligncheck": "node node_modules/@beedywool/kit/tools/aligncheck.mjs"
+    },
+    "devDependencies": {
+        "@beedywool/kit": "https://github.com/beedywool-vibecoded/kit/releases/download/v0.5.3/beedywool-kit-0.5.3.tgz",
+        "@eslint/js": "^10.0.1",
+        "eslint": "^10.15.0",
+        "eslint-config-prettier": "^10.1.8",
+        "eslint-plugin-vue": "^10.12.1",
+        "globals": "^17.14.0",
+        "prettier": "^3.10.1",
+        "typescript": "5.9",
+        "typescript-eslint": "^8.73.0"
+    }
+}

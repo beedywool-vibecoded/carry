@@ -1,0 +1,446 @@
+package casa.mignon.carry
+
+import casa.mignon.carry.core.Action
+import casa.mignon.carry.core.CarryException
+import casa.mignon.carry.core.FileEntry
+import casa.mignon.carry.core.Layout
+import casa.mignon.carry.core.Library
+import casa.mignon.carry.core.MoveLibrary
+import casa.mignon.carry.core.Reason
+import casa.mignon.carry.core.Restore
+import casa.mignon.carry.core.Skip
+import casa.mignon.carry.core.StateStore
+import casa.mignon.carry.core.SyncRunner
+import casa.mignon.carry.core.SyncState
+import casa.mignon.carry.storage.StorageKind
+import casa.mignon.carry.sync.FileFolder
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+
+/** The run orchestration end to end: two "devices" (folders + bases) against one in-memory storage. */
+class SyncRunnerTest {
+    private val storage = MemoryStorage()
+    private var clock = 1_765_400_000_000L
+    private val id = "k3m9x2"
+
+    private inner class Device(val name: String, val keep: Int = 10) {
+        val dir = tempDir()
+        var base: Map<String, FileEntry> = emptyMap()
+        val folder = FileFolder(dir)
+
+        fun write(path: String, text: String, age: Long = 60_000) {
+            val f = File(dir, path)
+            f.parentFile.mkdirs()
+            f.writeText(text)
+            f.setLastModified(clock - age)
+        }
+
+        fun read(path: String) = File(dir, path).takeIf { it.exists() }?.readText()
+
+        fun run(skip: Skip = Skip()) = SyncRunner(storage, name, keep, { clock }).run(id, folder, skip, base).also { base = it.base }
+    }
+
+    private fun state() = SyncState.parse(storage.text(Layout.state(id))!!)
+
+    @Test
+    fun uploadThenDownload() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("SNES/zelda.srm", "one")
+        val r = a.run()
+        assertEquals(listOf(Action.UPLOAD), r.steps.map { it.action })
+        assertEquals("one", storage.text(Layout.file(id, "SNES/zelda.srm")))
+        assertEquals(1, state().rev)
+        assertEquals("dA", state().files["SNES/zelda.srm"]!!.by)
+        assertTrue(state().versions.isEmpty())
+
+        clock += 60_000
+        val rb = b.run()
+        assertEquals(listOf(Action.DOWNLOAD), rb.steps.map { it.action })
+        assertEquals("one", b.read("SNES/zelda.srm"))
+        val f = File(b.dir, "SNES/zelda.srm")
+        assertEquals(state().files["SNES/zelda.srm"]!!.modified, f.lastModified())
+        // No temporary file left beside it
+        assertEquals(listOf("zelda.srm"), f.parentFile.list()!!.toList())
+        // Nothing changed on the storage: no write
+        assertEquals(1, state().rev)
+
+        // Nothing to do the second time, and the file isn't read again
+        val again = b.run()
+        assertTrue(again.steps.isEmpty())
+    }
+
+    @Test
+    fun replacedFileBecomesAVersion() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "v1")
+        a.run()
+        clock += 60_000
+        b.run()
+        clock += 60_000
+        a.write("a.srm", "v2")
+        a.run()
+        val s = state()
+        assertEquals(1, s.versions.size)
+        val v = s.versions[0]
+        assertEquals(Reason.REPLACED, v.reason)
+        assertEquals(listOf("a.srm"), v.files)
+        assertEquals(2L, v.size)
+        assertEquals("v1", storage.text(Layout.versionFile(id, v.id, "a.srm")))
+        assertEquals("v2", storage.text(Layout.file(id, "a.srm")))
+        clock += 60_000
+        b.run()
+        assertEquals("v2", b.read("a.srm"))
+    }
+
+    @Test
+    fun conflictKeepsTheLoserAsAVersion() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "v1")
+        a.run()
+        clock += 60_000
+        b.run()
+        // Both change it; B's is newer
+        clock += 60_000
+        a.write("a.srm", "mine-A", age = 50_000)
+        b.write("a.srm", "mine-B", age = 40_000)
+        b.run()
+        val r = a.run()
+        assertEquals(listOf(Action.KEEP_LOCAL), r.steps.map { it.action })
+        assertEquals("mine-B", a.read("a.srm"))
+        val s = state()
+        val conflict = s.versions.last()
+        assertEquals(Reason.CONFLICT, conflict.reason)
+        assertEquals("dA", conflict.by)
+        assertEquals("mine-A", storage.text(Layout.versionFile(id, conflict.id, "a.srm")))
+        // Nothing lost: v1 is in B's replaced version
+        assertTrue(s.versions.any { it.reason == Reason.REPLACED && storage.text(Layout.versionFile(id, it.id, "a.srm")) == "v1" })
+    }
+
+    @Test
+    fun removalBecomesATombstoneAndAVersion() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "v1")
+        a.run()
+        clock += 60_000
+        b.run()
+        File(a.dir, "a.srm").delete()
+        clock += 60_000
+        a.run()
+        val s = state()
+        assertTrue(s.files["a.srm"]!!.deleted)
+        assertEquals(Reason.REMOVED, s.versions.last().reason)
+        assertNull(storage.text(Layout.file(id, "a.srm")))
+        clock += 60_000
+        val r = b.run()
+        assertEquals(listOf(Action.DELETE_LOCAL), r.steps.map { it.action })
+        assertNull(b.read("a.srm"))
+    }
+
+    @Test
+    fun aFileBeingWrittenWaits() {
+        val a = Device("dA")
+        a.write("a.srm", "v1", age = 1000)
+        val r = a.run()
+        assertTrue(r.waiting)
+        assertFalse(r.base.containsKey("a.srm"))
+        assertTrue(state().files.isEmpty())
+        clock += 5000
+        val r2 = a.run()
+        assertEquals(listOf(Action.UPLOAD), r2.steps.map { it.action })
+    }
+
+    @Test
+    fun skippedFilesStayHome() {
+        val a = Device("dA")
+        a.write("a.srm", "v1")
+        a.write("a.srm.bak", "x")
+        a.write("x.tmp", "x")
+        a.run(Skip(listOf("*.bak")))
+        assertEquals(setOf("a.srm"), state().files.keys)
+    }
+
+    @Test
+    fun keepsOnlyKeepVersions() {
+        val a = Device("dA", keep = 2)
+        val b = Device("dB")
+        a.write("a.srm", "v0")
+        a.run()
+        for (i in 1..4) {
+            clock += 60_000
+            a.write("a.srm", "v$i")
+            a.run()
+        }
+        val s = state()
+        assertEquals(2, s.versions.size)
+        // The two newest replaced copies: v2 and v3
+        assertEquals(listOf("v2", "v3"), s.versions.map { storage.text(Layout.versionFile(id, it.id, "a.srm")) })
+        val dirs = storage.files.keys.filter { it.contains("/versions/") }.map { it.split('/')[3] }.toSet()
+        assertEquals(s.versions.map { it.id }.toSet(), dirs)
+        clock += 60_000
+        b.run()
+        assertEquals("v4", b.read("a.srm"))
+    }
+
+    @Test
+    fun oldTombstonesExpire() {
+        val a = Device("dA", keep = 1)
+        a.write("gone.srm", "x")
+        a.write("b.srm", "b0")
+        a.run()
+        clock += 60_000
+        File(a.dir, "gone.srm").delete()
+        a.run()
+        assertTrue(state().files["gone.srm"]!!.deleted)
+        // 91 days later a new version pushes the "removed" one out; the tombstone goes with it
+        clock += 91L * 24 * 3600_000
+        a.write("b.srm", "b1")
+        a.run()
+        val s = state()
+        assertFalse(s.files.containsKey("gone.srm"))
+        assertEquals(1, s.versions.size)
+    }
+
+    @Test
+    fun aRevChangeMeanwhileStartsAgain() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "a")
+        a.run()
+        clock += 60_000
+        b.run()
+        // While B runs, A writes state.json once
+        b.write("b.srm", "b")
+        var once = true
+        storage.beforeWrite = { path ->
+            if (once && path == Layout.state(id)) {
+                once = false
+                storage.beforeWrite = null
+                a.write("c.srm", "c")
+                a.run()
+                storage.beforeWrite = null
+            }
+        }
+        b.run()
+        val s = state()
+        assertEquals(setOf("a.srm", "b.srm", "c.srm"), s.files.keys)
+        assertEquals(3, s.rev)
+        assertEquals("c", b.read("c.srm"))
+    }
+
+    @Test
+    fun givesUpAfterThreeRevChanges() {
+        val a = Device("dA")
+        a.write("a.srm", "a")
+        storage.put(Layout.state(id), SyncState().text())
+        var n = 0
+        storage.beforeWrite = { path -> if (path == Layout.state(id)) { n++; storage.put(path, SyncState(rev = n.toLong()).text()) } }
+        try {
+            a.run()
+            fail("should give up")
+        } catch (e: CarryException) {
+            assertEquals("io", e.code.id)
+        }
+        assertEquals(3, n)
+    }
+
+    @Test
+    fun aRetryNeverMovesOrUploadsTwice() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "v1")
+        a.write("gone.srm", "g")
+        a.run()
+        clock += 60_000
+        b.run()
+        // B replaces a.srm, removes gone.srm, adds new.srm; then a state write from elsewhere
+        // (rev only, no file touched) refuses B's first write
+        clock += 60_000
+        b.write("a.srm", "v2")
+        b.write("new.srm", "n")
+        File(b.dir, "gone.srm").delete()
+        storage.uploads.clear()
+        storage.moves.clear()
+        var once = true
+        storage.beforeWrite = { path ->
+            if (once && path == Layout.state(id)) {
+                once = false
+                storage.put(path, state().with(rev = state().rev + 1).text())
+            }
+        }
+        b.run()
+        assertEquals(storage.uploads.distinct(), storage.uploads)
+        assertEquals(storage.moves.distinct(), storage.moves)
+        assertEquals(setOf(Layout.file(id, "a.srm"), Layout.file(id, "new.srm")), storage.uploads.toSet())
+        assertEquals(setOf(Layout.file(id, "a.srm"), Layout.file(id, "gone.srm")), storage.moves.toSet())
+        val s = state()
+        assertEquals(3, s.rev)
+        // One version, holding both, listed although the retry had nothing left to move
+        val v = s.versions.single()
+        assertEquals(setOf("a.srm", "gone.srm"), v.files.toSet())
+        assertEquals(Reason.REPLACED, v.reason)
+        assertEquals("v1", storage.text(Layout.versionFile(id, v.id, "a.srm")))
+        assertTrue(s.files["gone.srm"]!!.deleted)
+    }
+
+    @Test
+    fun aFileAlreadyGoneFromTheStorageIsntVersioned() {
+        val a = Device("dA")
+        a.write("a.srm", "v1")
+        a.run()
+        storage.files.remove(Layout.file(id, "a.srm"))
+        clock += 60_000
+        a.write("a.srm", "v2")
+        a.run()
+        assertEquals("v2", storage.text(Layout.file(id, "a.srm")))
+        assertTrue(state().versions.isEmpty())
+    }
+
+    @Test
+    fun versionReasonsComeFromTheVersionedFiles() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("x.srm", "x")
+        a.write("y.srm", "y")
+        a.run()
+        clock += 60_000
+        b.run()
+        // Only removals versioned (the new file versions nothing): removed
+        clock += 60_000
+        File(a.dir, "x.srm").delete()
+        a.write("z.srm", "z")
+        a.run()
+        assertEquals(Reason.REMOVED, state().versions.last().reason)
+        // Only conflict copies: conflict
+        clock += 60_000
+        a.write("y.srm", "y-A", age = 50_000)
+        b.write("y.srm", "y-B", age = 40_000)
+        b.run()
+        a.run()
+        assertEquals(Reason.CONFLICT, state().versions.last().reason)
+    }
+
+    @Test
+    fun aDownloadThatDoesntMatchStartsAgainThenFails() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "v1")
+        a.run()
+        // The storage's file changes behind state.json's back
+        storage.files[Layout.file(id, "a.srm")] = "tampered".toByteArray()
+        clock += 60_000
+        try {
+            b.run()
+            fail()
+        } catch (e: CarryException) {
+            assertEquals("A file on Nextcloud doesn't match its record. Sync again in a moment.", e.message)
+        }
+        assertNull(b.read("a.srm"))
+        assertTrue(b.base.isEmpty())
+        // Put right meanwhile (the other device's write lands): the next attempt goes through
+        storage.files[Layout.file(id, "a.srm")] = "v1".toByteArray()
+        var reads = 0
+        val real = storage.files[Layout.file(id, "a.srm")]!!
+        storage.files[Layout.file(id, "a.srm")] = "tampered".toByteArray()
+        storage.beforeWrite = null
+        val folder = object : casa.mignon.carry.core.Folder by b.folder {
+            override fun write(path: String, modified: Long, expected: String?, body: (java.io.OutputStream) -> Unit) {
+                if (++reads == 2) storage.files[Layout.file(id, "a.srm")] = real
+                b.folder.write(path, modified, expected, body)
+            }
+        }
+        SyncRunner(storage, "dB", 10, { clock }).run(id, folder, Skip(), emptyMap())
+        assertEquals("v1", b.read("a.srm"))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun restoreBringsAVersionBack() {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("a.srm", "good")
+        a.run()
+        clock += 60_000
+        a.write("a.srm", "broken")
+        a.run()
+        clock += 60_000
+        b.run()
+        val good = state().versions.single()
+        clock += 60_000
+        val s = Restore(storage, "dB", 10, { clock }).restore(id, good.id)
+        assertEquals("good", storage.text(Layout.file(id, "a.srm")))
+        val restored = s.versions.last()
+        assertEquals(Reason.RESTORED, restored.reason)
+        assertEquals("broken", storage.text(Layout.versionFile(id, restored.id, "a.srm")))
+        // The version restored stays
+        assertNotNull(storage.text(Layout.versionFile(id, good.id, "a.srm")))
+        assertEquals(clock, s.files["a.srm"]!!.modified)
+        assertEquals("dB", s.files["a.srm"]!!.by)
+        // A normal run then downloads it on both devices
+        clock += 60_000
+        b.run()
+        a.run()
+        assertEquals("good", b.read("a.srm"))
+        assertEquals("good", a.read("a.srm"))
+    }
+
+    @Test
+    fun movingCopiesEverythingCarryJsonLast() {
+        val a = Device("dA")
+        storage.put(Layout.LIBRARY, Library(keepVersions = 5).text())
+        a.write("a.srm", "v1")
+        a.run()
+        clock += 60_000
+        a.write("a.srm", "v2")
+        a.write("dir/b.srm", "bb")
+        a.run()
+        val to = MemoryStorage(StorageKind.DRIVE)
+        val order = ArrayList<String>()
+        to.beforeWrite = { order += it }
+        val moved = MoveLibrary(storage, to, "dA", File(tempDir(), "move.tmp"), { clock }).move()
+        assertEquals(5, moved.keepVersions)
+        for ((k, v) in storage.files) if (k != Layout.LIBRARY) assertArrayEquals(k, v, to.files[k])
+        assertNull(Library.parse(to.text(Layout.LIBRARY)!!).moved)
+        val old = StateStore.readLibrary(storage)!!.first
+        assertEquals("drive", old.moved!!.to)
+        assertEquals("dA", old.moved!!.by)
+        assertEquals(listOf(Layout.LIBRARY), order)
+
+        // Syncing goes on against the new storage with the same base
+        val r = SyncRunner(to, "dA", 5, { clock }).run(id, a.folder, Skip(), a.base)
+        assertTrue(r.steps.isEmpty())
+    }
+
+    @Test
+    fun movingRefusesAStorageWithALibrary() {
+        storage.put(Layout.LIBRARY, Library().text())
+        val to = MemoryStorage(StorageKind.DRIVE)
+        to.put(Layout.LIBRARY, Library().text())
+        try {
+            MoveLibrary(storage, to, "dA", File(tempDir(), "m.tmp")).move()
+            fail()
+        } catch (e: CarryException) {
+            assertTrue(e.message!!.contains("already has"))
+        }
+    }
+
+    @Test
+    fun libraryUpdateRetriesOnAChangeMeanwhile() {
+        storage.put(Layout.LIBRARY, Library().text())
+        var once = true
+        storage.beforeWrite = { if (once) { once = false; storage.put(Layout.LIBRARY, Library(keepVersions = 30).text()) } }
+        val lib = StateStore.updateLibrary(storage) { it.withMoved(null).withSyncs(it.syncs) .let { l -> l.withDevice(casa.mignon.carry.core.LibDevice("d", "P", "android", 1)) } }
+        assertEquals(30, lib.keepVersions)
+        assertEquals(1, Library.parse(storage.text(Layout.LIBRARY)!!).devices.size)
+    }
+}

@@ -1,0 +1,33 @@
+# The Linux side of Carry (docs/bridge.md): the pure sync logic, the storage clients and the
+# background service. The Tauri app (app/) is its own workspace: it only talks to carryd over the
+# socket, and keeping it out lets `cargo test --workspace` run without webkit or web/dist.
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/storage", "crates/carryd"]
+exclude = ["app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+carry-core = { path = "crates/core" }
+carry-storage = { path = "crates/storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+getrandom = "0.3"
+base64 = "0.22"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+quick-xml = "0.38"
+notify = { version = "8", default-features = false }
+tempfile = "3"
+tiny_http = "0.12"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

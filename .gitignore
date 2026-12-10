@@ -1,0 +1,19 @@
+node_modules/
+web/dist/
+.env
+# Agents' screenshots of each feature, by version (CLAUDE.md, "Screenshots of every feature")
+screenshots/
+# Android: build output, local SDK path, what `npx cap sync` copies from web/dist
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+*.jks
+*.keystore
+# Linux: Rust build output
+linux/target/

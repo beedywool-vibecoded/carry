@@ -1,0 +1,33 @@
+{
+    "name": "carry-web",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vue-tsc --noEmit && vite build",
+        "preview": "vite preview",
+        "test": "node --import @beedywool/kit/tools/node-test-hooks.mjs --test 'src/**/*.test.ts'",
+        "icons": "sh node_modules/@beedywool/kit/tools/build-icons.sh",
+        "sync": "cap sync android"
+    },
+    "dependencies": {
+        "@beedywool/kit": "https://github.com/beedywool-vibecoded/kit/releases/download/v0.5.3/beedywool-kit-0.5.3.tgz",
+        "@capacitor/android": "^9.1.0",
+        "@capacitor/app": "^9.0.2",
+        "@capacitor/core": "^9.1.0",
+        "vue": "^3.5.44",
+        "vue-router": "^4.6.4",
+        "@material/material-color-utilities": "^0.3.0",
+        "@tauri-apps/api": "^2.9.0"
+    },
+    "devDependencies": {
+        "@capacitor/cli": "^9.1.0",
+        "@types/node": "^22.20.5",
+        "@vitejs/plugin-vue": "^6.0.10",
+        "@vue/tsconfig": "^0.8.1",
+        "typescript": "~5.9",
+        "vite": "^7.3.7",
+        "vue-tsc": "^3.3.13"
+    }
+}

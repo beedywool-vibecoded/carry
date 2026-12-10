@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Carry
+Comment=Keeps game saves the same on every device
+Exec=carry --tray
+Icon=carry
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

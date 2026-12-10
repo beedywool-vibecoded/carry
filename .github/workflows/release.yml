@@ -1,0 +1,142 @@
+# A v* tag releases Carry: the checks and tests run, then two builds attach their files to the tag's
+# GitHub release. The tag must match web/package.json's version (the APK and the Linux app read it).
+#   apk:   the release APK signed with the Beacon/Shield key → carry-<version>.apk
+#   linux: carryd and the Tauri app (AppImage + .deb), with install.sh (docs: linux/README-linux.md)
+#   Secrets: BEACONSHIELD_KEYSTORE_BASE64, BEACONSHIELD_KEYSTORE_PASSWORD, BEACONSHIELD_KEY_ALIAS,
+#            BEACONSHIELD_KEY_PASSWORD; CARRY_GOOGLE_CLIENT_ID, CARRY_GOOGLE_CLIENT_SECRET (the Desktop
+#            OAuth client for Google Drive on Linux; without them Linux builds have Nextcloud only)
+name: Release
+
+on:
+    push:
+        tags: ['v*']
+
+permissions:
+    contents: write
+
+jobs:
+    checks:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: |
+                      package-lock.json
+                      web/package-lock.json
+            - name: The tag matches web/package.json
+              run: test "v$(node -p "require('./web/package.json').version")" = "$GITHUB_REF_NAME"
+            - name: Install
+              run: npm ci && (cd web && npm ci)
+            - name: Format, lint, merge cases
+              run: npm run format:check && npm run lint && node --test spec/merge.test.mjs
+            - name: Web build and tests
+              working-directory: web
+              run: npm run build && npm test
+            - name: Create the release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+                      || gh release create "$GITHUB_REF_NAME" --title "Carry ${GITHUB_REF_NAME#v}" --generate-notes
+
+    apk:
+        needs: checks
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: web/package-lock.json
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: temurin
+                  java-version: 21
+                  cache: gradle
+            - name: Web build into the Android project
+              working-directory: web
+              run: npm ci && npm run build && npx cap sync android
+            - name: Android SDK platform
+              run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
+            - name: Keystore
+              env:
+                  KEYSTORE: ${{ secrets.BEACONSHIELD_KEYSTORE_BASE64 }}
+              run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/beaconshield-release.jks"
+            - name: JVM tests and signed release
+              working-directory: android
+              env:
+                  ORG_GRADLE_PROJECT_BEACONSHIELD_KEYSTORE: ${{ runner.temp }}/beaconshield-release.jks
+                  ORG_GRADLE_PROJECT_BEACONSHIELD_KEYSTORE_PASSWORD: ${{ secrets.BEACONSHIELD_KEYSTORE_PASSWORD }}
+                  ORG_GRADLE_PROJECT_BEACONSHIELD_KEY_ALIAS: ${{ secrets.BEACONSHIELD_KEY_ALIAS }}
+                  ORG_GRADLE_PROJECT_BEACONSHIELD_KEY_PASSWORD: ${{ secrets.BEACONSHIELD_KEY_PASSWORD }}
+              run: |
+                  echo "sdk.dir=$ANDROID_HOME" > local.properties
+                  ./gradlew --no-daemon testDebugUnitTest assembleRelease
+            - name: Check the signature and attach
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  apk=android/app/build/outputs/apk/release/app-release.apk
+                  "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --print-certs "$apk"
+                  cp "$apk" "carry-${GITHUB_REF_NAME#v}.apk"
+                  gh release upload "$GITHUB_REF_NAME" "carry-${GITHUB_REF_NAME#v}.apk" --clobber
+            - name: Remove the keystore
+              if: always()
+              run: rm -f "$RUNNER_TEMP/beaconshield-release.jks"
+
+    linux:
+        needs: checks
+        # The oldest supported runner: the AppImage and carryd then run on older glibc too (SteamOS)
+        runs-on: ubuntu-22.04
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: |
+                      web/package-lock.json
+                      linux/app/package-lock.json
+            - name: System libraries (WebKitGTK, tray)
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: clippy
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: |
+                      linux
+                      linux/app
+            - name: Tests and clippy
+              working-directory: linux
+              run: cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
+            - name: carryd
+              working-directory: linux
+              env:
+                  CARRY_GOOGLE_CLIENT_ID: ${{ secrets.CARRY_GOOGLE_CLIENT_ID }}
+                  CARRY_GOOGLE_CLIENT_SECRET: ${{ secrets.CARRY_GOOGLE_CLIENT_SECRET }}
+              run: |
+                  cargo build --release -p carryd
+                  mkdir -p app/binaries
+                  cp target/release/carryd "app/binaries/carryd-$(rustc -vV | sed -n 's/host: //p')"
+            - name: Web build
+              working-directory: web
+              run: npm ci && npm run build
+            - name: The app (AppImage, .deb)
+              working-directory: linux/app
+              run: npm ci && npx tauri build --bundles appimage,deb
+            - name: Attach
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  cp linux/target/release/carryd carryd-x86_64
+                  gh release upload "$GITHUB_REF_NAME" \
+                      linux/target/release/bundle/appimage/*.AppImage \
+                      linux/target/release/bundle/deb/*.deb \
+                      carryd-x86_64 linux/install.sh --clobber

@@ -1,0 +1,13 @@
+{
+    "name": "carry-linux-app",
+    "private": true,
+    "description": "Carry's Linux app (Tauri): the Tauri CLI, run with npx, nothing installed globally.",
+    "scripts": {
+        "tauri": "tauri",
+        "dev": "tauri dev",
+        "build": "tauri build --bundles appimage,deb"
+    },
+    "devDependencies": {
+        "@tauri-apps/cli": "^2.13.0"
+    }
+}

@@ -1,0 +1,17 @@
+# Carry's background service (docs/bridge.md), installed by install.sh into
+# ~/.config/systemd/user/. default.target user services also run in Steam Deck's Game Mode.
+[Unit]
+Description=Carry: keeps game saves the same on every device
+Documentation=https://github.com/beedywool-vibecoded/carry
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/carryd
+Restart=on-failure
+RestartSec=5
+# carryd idles almost all the time: keep it out of the way of games
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

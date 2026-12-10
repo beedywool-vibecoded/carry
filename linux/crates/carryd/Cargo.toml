@@ -1,0 +1,17 @@
+[package]
+name = "carryd"
+description = "Carry's background service on Linux and Steam Deck (docs/bridge.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+carry-core.workspace = true
+carry-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

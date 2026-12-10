@@ -1,0 +1,85 @@
+/* The app's own CSS, after the kit's (@beedywool/kit/styles.css, imported first in main.ts): the icon
+   font, whose subset is the app's (npm run icons). In src/assets, Vite gives it a hashed name: the
+   service worker never keeps an old subset without the icons added since. */
+@font-face {
+    font-family: 'Material Symbols Rounded';
+    font-style: normal;
+    font-weight: 400;
+    font-display: block;
+    src: url('./assets/fonts/material-symbols-rounded.woff2') format('woff2');
+}
+
+/* Two columns of cards on a wide screen (like the kit's settings page), one under 900 px: cards keep
+   their own height, so no card is stretched and no hole opens under a short one. */
+.page-cols {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+}
+.page-cols > .col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+@media (max-width: 900px) {
+    .page-cols {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
+/* Carry's cards: their blocks spaced by one gap (design.md §5), so the head's own margin goes */
+.card.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.card.stack > .card-head {
+    margin-bottom: 0;
+}
+
+/* A note that needs the eye, in the tertiary container (design.md §2) */
+.note-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    background: var(--tc);
+    color: var(--on-tc);
+}
+.note-card .grow {
+    flex: 1 1 200px;
+}
+
+/* A row of a .linked list that isn't a SwitchRow (found games, other devices, folders): the
+   SwitchRow's anatomy (64 px high, 8 px 14 px, 14 px between icon, text and control, --sch), so every
+   linked list in Carry has the same rows */
+.list-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 64px;
+    padding: 8px 14px;
+    border-radius: var(--row-radius);
+    background: var(--sch);
+    color: var(--on-sv);
+}
+.list-row > .grow {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.list-row > .grow > :first-child {
+    color: var(--on-surface);
+}
+
+/* Something that appears in place (a dialog's Back or Add once a step needs it): a fade, never a pop */
+.fade-enter-active,
+.fade-leave-active {
+    transition: opacity 200ms var(--ease);
+}
+.fade-enter-from,
+.fade-leave-to {
+    opacity: 0;
+}

@@ -1,0 +1,112 @@
+apply plugin: 'com.android.application'
+
+import groovy.json.JsonSlurper
+
+// The version is web/package.json's (one place to bump): versionName as is, versionCode from it
+// (1.2.3 -> 10203). A v<version> tag builds the release.
+def webPackage = new JsonSlurper().parse(file('../../web/package.json'))
+def appVersion = webPackage.version as String
+def (major, minor, patch) = appVersion.tokenize('-')[0].tokenize('.').collect { it as int }
+
+// Release signing: the owner's one key for Beacon, Shield and Carry (Google's Android OAuth client is
+// tied to its SHA-1), from ~/.gradle/gradle.properties or the CI's ORG_GRADLE_PROJECT_* variables.
+def keystore = findProperty('BEACONSHIELD_KEYSTORE')
+
+android {
+    namespace = "casa.mignon.carry"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "casa.mignon.carry"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode major * 10000 + minor * 100 + patch
+        versionName appVersion
+        aaptOptions {
+            // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword findProperty('BEACONSHIELD_KEYSTORE_PASSWORD')
+                keyAlias findProperty('BEACONSHIELD_KEY_ALIAS')
+                keyPassword findProperty('BEACONSHIELD_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (keystore) signingConfig signingConfigs.release
+            // A lean APK: R8 shrinks the code, unused resources go
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    packaging {
+        resources {
+            excludes += ['META-INF/*.version', 'META-INF/*.kotlin_module', 'kotlin/**', 'DebugProbesKt.bin']
+        }
+    }
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+    }
+    testOptions {
+        // JVM tests find ../../spec and ../../presets from the module folder
+        unitTests.all { it.workingDir = projectDir }
+    }
+}
+
+// presets/presets.json is the one list shared with Linux and the web UI: copied into the APK's assets
+// at build time instead of kept twice in git.
+abstract class CopyPresets extends DefaultTask {
+    @InputFile
+    abstract RegularFileProperty getSource()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void copy() {
+        def out = outputDir.get().asFile
+        out.mkdirs()
+        new File(out, 'presets.json').bytes = source.get().asFile.bytes
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def task = project.tasks.register("copyPresets${variant.name.capitalize()}", CopyPresets) {
+            source = project.file('../../presets/presets.json')
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(task, { CopyPresets t -> t.outputDir })
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:$rootProject.ext.androidxAppCompatVersion"
+    implementation "androidx.core:core-splashscreen:$rootProject.ext.coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // Google Drive's sign-in (AuthorizationClient, scope drive.file)
+    implementation "com.google.android.gms:play-services-auth:21.6.0"
+    // The 'schedule' runs
+    implementation "androidx.work:work-runtime:2.11.2"
+    // WebDAV needs PROPFIND, MKCOL, MOVE, COPY: HttpURLConnection refuses those methods
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    testImplementation "junit:junit:$rootProject.ext.junitVersion"
+    // The real org.json for JVM tests (android.jar only has stubs)
+    testImplementation "org.json:json:20250517"
+    testImplementation "com.squareup.okhttp3:mockwebserver:4.12.0"
+}
+
+apply from: 'capacitor.build.gradle'

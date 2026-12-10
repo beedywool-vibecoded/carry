@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Carry</string>
+    <string name="title_activity_main">Carry</string>
+    <string name="package_name">casa.mignon.carry</string>
+    <string name="custom_url_scheme">casa.mignon.carry</string>
+    <string name="channel_watch">Watching your saves</string>
+    <string name="channel_problems">Sync problems</string>
+    <string name="watching">Watching your saves</string>
+    <string name="sync_failed">Carry couldn\'t sync</string>
+</resources>

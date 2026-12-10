@@ -1,0 +1,15 @@
+[package]
+name = "carry-core"
+description = "Carry's sync rules: the merge, the storage layout, runs, restore and moves (docs/sync.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

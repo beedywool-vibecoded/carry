@@ -1,0 +1,202 @@
+{
+    "//": [
+        "The games and emulators Carry knows (docs/sync.md, 'Presets'), read by the web UI, Android (copied into the APK's assets) and Linux (built into carryd).",
+        "paths.android / paths.linux: where the saves usually are, the first that exists wins. Placeholders: ~ (home), $SD (Android's shared storage, /storage/emulated/0), $XDG_CONFIG_HOME (default ~/.config), $XDG_DATA_HOME (default ~/.local/share).",
+        "An Android path under $SD/Android/data/ can't be read by other apps on Android 11+: Carry shows `moveHint` there instead of syncing.",
+        "An empty list means the save folder can't be guessed on that platform: the person picks it (`pickHint` says where to look).",
+        "icon: a name from web/src/icons.ts. kind 'ludusavi' (Steam and PC games) is resolved through Ludusavi's manifest on Linux only.",
+        "skip: globs (on the path inside the folder) never synced, on top of the global ones in docs/sync.md."
+    ],
+    "format": 1,
+    "presets": [
+        {
+            "id": "retroarch-saves",
+            "name": "RetroArch saves",
+            "icon": "game",
+            "paths": {
+                "android": ["$SD/RetroArch/saves", "$SD/Android/data/com.retroarch/files/saves"],
+                "linux": [
+                    "~/Emulation/saves/retroarch/saves",
+                    "~/.var/app/org.libretro.RetroArch/config/retroarch/saves",
+                    "$XDG_CONFIG_HOME/retroarch/saves",
+                    "~/.local/share/Steam/steamapps/common/RetroArch/saves"
+                ]
+            },
+            "pickHint": "RetroArch → Settings → Directory → Save Files.",
+            "moveHint": "In RetroArch, set Settings → Directory → Save Files to a folder in RetroArch/.",
+            "skip": []
+        },
+        {
+            "id": "retroarch-states",
+            "name": "RetroArch save states",
+            "icon": "states",
+            "paths": {
+                "android": ["$SD/RetroArch/states", "$SD/Android/data/com.retroarch/files/states"],
+                "linux": [
+                    "~/Emulation/saves/retroarch/states",
+                    "~/.var/app/org.libretro.RetroArch/config/retroarch/states",
+                    "$XDG_CONFIG_HOME/retroarch/states",
+                    "~/.local/share/Steam/steamapps/common/RetroArch/states"
+                ]
+            },
+            "pickHint": "RetroArch → Settings → Directory → Save States.",
+            "moveHint": "In RetroArch, set Settings → Directory → Save States to a folder in RetroArch/.",
+            "skip": []
+        },
+        {
+            "id": "dolphin-gc",
+            "name": "Dolphin (GameCube)",
+            "icon": "disc",
+            "paths": {
+                "android": ["$SD/dolphin-emu/GC", "$SD/Android/data/org.dolphinemu.dolphinemu/files/GC"],
+                "linux": [
+                    "~/Emulation/saves/dolphin/GC",
+                    "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC",
+                    "$XDG_DATA_HOME/dolphin-emu/GC"
+                ]
+            },
+            "pickHint": "The GC folder inside Dolphin's user folder.",
+            "moveHint": "In Dolphin, set Config → Paths → User Data to a folder outside Android/data.",
+            "skip": []
+        },
+        {
+            "id": "dolphin-wii",
+            "name": "Dolphin (Wii)",
+            "icon": "disc",
+            "paths": {
+                "android": ["$SD/dolphin-emu/Wii/title", "$SD/Android/data/org.dolphinemu.dolphinemu/files/Wii/title"],
+                "linux": [
+                    "~/Emulation/saves/dolphin/Wii/title",
+                    "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Wii/title",
+                    "$XDG_DATA_HOME/dolphin-emu/Wii/title"
+                ]
+            },
+            "pickHint": "Wii/title inside Dolphin's user folder.",
+            "moveHint": "In Dolphin, set Config → Paths → User Data to a folder outside Android/data.",
+            "skip": []
+        },
+        {
+            "id": "ppsspp",
+            "name": "PPSSPP",
+            "icon": "handheld",
+            "paths": {
+                "android": ["$SD/PSP/SAVEDATA", "$SD/Android/data/org.ppsspp.ppsspp/files/PSP/SAVEDATA"],
+                "linux": [
+                    "~/Emulation/saves/ppsspp/saves",
+                    "~/.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SAVEDATA",
+                    "$XDG_CONFIG_HOME/ppsspp/PSP/SAVEDATA"
+                ]
+            },
+            "pickHint": "PSP/SAVEDATA inside PPSSPP's memory stick folder.",
+            "moveHint": "In PPSSPP, set Settings → System → Memory stick folder outside Android/data.",
+            "skip": []
+        },
+        {
+            "id": "duckstation",
+            "name": "DuckStation memory cards",
+            "icon": "disc",
+            "paths": {
+                "android": [
+                    "$SD/duckstation/memcards",
+                    "$SD/Android/data/com.github.stenzek.duckstation/files/memcards"
+                ],
+                "linux": [
+                    "~/Emulation/saves/duckstation/saves",
+                    "~/.var/app/org.duckstation.DuckStation/data/duckstation/memcards",
+                    "$XDG_DATA_HOME/duckstation/memcards"
+                ]
+            },
+            "pickHint": "The memcards folder inside DuckStation's data folder.",
+            "moveHint": "In DuckStation, set its data folder outside Android/data.",
+            "skip": []
+        },
+        {
+            "id": "ps2-memcards",
+            "name": "PS2 memory cards",
+            "icon": "disc",
+            "note": "NetherSX2 and AetherSX2 on Android, PCSX2 on Linux.",
+            "paths": {
+                "android": [
+                    "$SD/Android/data/xyz.aethersx2.android/files/memcards",
+                    "$SD/Android/data/xyz.nethersx2.android/files/memcards"
+                ],
+                "linux": [
+                    "~/Emulation/saves/pcsx2/saves",
+                    "~/.var/app/net.pcsx2.PCSX2/config/PCSX2/memcards",
+                    "$XDG_CONFIG_HOME/PCSX2/memcards"
+                ]
+            },
+            "pickHint": "The memcards folder of PCSX2 or NetherSX2.",
+            "moveHint": "NetherSX2 keeps its cards in Android/data: copy them out with a file manager, or pick another folder.",
+            "skip": []
+        },
+        {
+            "id": "melonds",
+            "name": "melonDS",
+            "icon": "handheld",
+            "paths": {
+                "android": [],
+                "linux": ["~/Emulation/saves/melonds/saves"]
+            },
+            "pickHint": "melonDS saves next to the games, or in its Save files folder.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "3ds",
+            "name": "3DS (Azahar, Lime3DS, Citra)",
+            "icon": "handheld",
+            "paths": {
+                "android": [
+                    "$SD/azahar-emu/sdmc/Nintendo 3DS",
+                    "$SD/lime3ds-emu/sdmc/Nintendo 3DS",
+                    "$SD/citra-emu/sdmc/Nintendo 3DS"
+                ],
+                "linux": [
+                    "~/Emulation/saves/citra/saves",
+                    "~/.var/app/org.azahar_emu.Azahar/data/azahar-emu/sdmc/Nintendo 3DS",
+                    "$XDG_DATA_HOME/azahar-emu/sdmc/Nintendo 3DS",
+                    "~/.var/app/io.github.lime3ds.Lime3DS/data/lime3ds-emu/sdmc/Nintendo 3DS",
+                    "$XDG_DATA_HOME/lime3ds-emu/sdmc/Nintendo 3DS",
+                    "$XDG_DATA_HOME/citra-emu/sdmc/Nintendo 3DS"
+                ]
+            },
+            "pickHint": "sdmc/Nintendo 3DS inside the emulator's user folder.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "switch",
+            "name": "Switch (Eden, Citron, Sudachi, yuzu)",
+            "icon": "handheld",
+            "note": "Use the same user profile on every device.",
+            "paths": {
+                "android": [
+                    "$SD/Android/data/dev.eden.eden_emulator/files/nand/user/save",
+                    "$SD/Android/data/org.citron.citron_emu/files/nand/user/save",
+                    "$SD/Android/data/org.sudachi.sudachi_emu/files/nand/user/save"
+                ],
+                "linux": [
+                    "~/Emulation/saves/yuzu/saves",
+                    "$XDG_DATA_HOME/eden/nand/user/save",
+                    "$XDG_DATA_HOME/citron/nand/user/save",
+                    "$XDG_DATA_HOME/sudachi/nand/user/save",
+                    "$XDG_DATA_HOME/yuzu/nand/user/save"
+                ]
+            },
+            "pickHint": "nand/user/save inside the emulator's user folder.",
+            "moveHint": "These emulators keep saves in Android/data: pick a copy of the folder instead.",
+            "skip": []
+        },
+        {
+            "id": "steam",
+            "name": "Steam or PC game",
+            "icon": "pc",
+            "kind": "ludusavi",
+            "paths": { "android": [], "linux": [] },
+            "pickHint": "Search for the game, or pick its save folder.",
+            "moveHint": "",
+            "skip": []
+        }
+    ]
+}

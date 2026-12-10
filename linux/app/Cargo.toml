@@ -1,0 +1,27 @@
+# Carry's Linux app: the tray icon and the window with the web UI (docs/bridge.md). Its own
+# workspace: it only talks to carryd over the socket. Built with `npx tauri build`.
+[workspace]
+
+[package]
+name = "carry"
+version = "0.1.0"
+description = "Keeps game saves the same on every device."
+edition = "2024"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

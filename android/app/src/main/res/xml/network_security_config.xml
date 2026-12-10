@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- https only. The debug build adds http://localhost and the emulator's host (src/debug) for a
+     Nextcloud in Docker. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
