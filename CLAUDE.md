@@ -52,6 +52,8 @@ Change a rule in docs/ first, then the fixtures, then **both** native sides and 
 - The template's rules hold (`../app-template/CLAUDE.md`): never edit a kit file, no hard-coded
   colors, nothing pops, kit components instead of browser controls, sentence case, short texts
   ending with a period, no "please", no "!".
+- No Claude or AI credit in git: no `Co-Authored-By: Claude`, "Generated with Claude Code" or
+  `Claude-Session` line in commits, tags, pull requests or release notes.
 - Messages from the native sides are written for people and shown as is (bridge.md).
 - Nothing is ever lost: a file only leaves the storage's `files/` by becoming a version.
 - Heavy commands (vue-tsc, vite build, Gradle, cargo) one at a time, under
