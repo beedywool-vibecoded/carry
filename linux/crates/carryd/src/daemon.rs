@@ -2281,9 +2281,12 @@ mod tests {
         let b = device(&s, "Deck");
         write(a.folder.path(), "a.sav", b"1");
         let id = add(&a, "PSP", "ppsspp", None);
-        a.d.handle("setSettings", &json!({ "chargingOnly": true, "pauseWhilePlaying": true, "notifyNew": true, "speedLimit": 1024 }))
+        let st = a
+            .d
+            .handle("setSettings", &json!({ "chargingOnly": true, "pauseWhilePlaying": true, "notifyNew": true, "speedLimit": 1024 }))
             .unwrap();
-        assert_eq!(carry_core::throttle::limit(), 1024 * 1024);
+        // The limit itself is one global for the process (other tests run beside this one)
+        assert_eq!(st["settings"]["speedLimit"], 1024);
         a.d.handle("setSettings", &json!({ "speedLimit": 0 }))
             .unwrap();
         assert_eq!(a.d.background(None).unwrap(), Some(CHARGER_EVERY));
