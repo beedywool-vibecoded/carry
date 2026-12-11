@@ -1,15 +1,18 @@
 <script setup lang="ts">
-// Add a game, in two steps. First what: the games found on this device (the presets whose save
-// folder exists), the other known ones, a Steam or PC game (Linux: Ludusavi's list) or any folder.
-// Then where: the name and the folder (found, or picked), and Add. "Set up here" for a sync made on
-// another device opens straight on the second step, with that sync's preset.
+// Add a folder, in two steps. First what: any folder, what was found on this device (presets whose
+// folder exists; every Obsidian or Logseq folder found), then the other known ones by section
+// (files, notes, game saves, a Steam or PC game on Linux). Then where: the name, the folder (found or
+// picked), encryption if wanted, and Add. "Set up here" for a sync made on another device opens
+// straight on the second step, with that sync's preset.
 import { computed, ref, watch } from 'vue';
 import Icon from '@beedywool/kit/components/Icon.vue';
 import M3FullscreenDialog from '@beedywool/kit/components/M3FullscreenDialog.vue';
 import ShapeLoader from '@beedywool/kit/components/ShapeLoader.vue';
 import TabPanels from '@beedywool/kit/components/TabPanels.vue';
 import Collapse from '@beedywool/kit/components/Collapse.vue';
-import { PRESETS, presetOf, type Preset } from '@/lib/presets';
+import SwitchRow from '@beedywool/kit/components/SwitchRow.vue';
+import M3Reveal from '@beedywool/kit/components/M3Reveal.vue';
+import { PRESETS, groupOf, presetOf, type Group, type Preset } from '@/lib/presets';
 import { act, state } from '@/lib/state';
 import { carry, shell } from '@/lib/native';
 import { bridgeError, type Detected, type PcGame, type SyncInfo } from '@/lib/bridge';
@@ -32,21 +35,43 @@ const linux = computed(() => (state.status?.device.platform ?? shell) === 'linux
 const taken = computed(() => new Set(state.status?.syncs.filter((x) => x.folder).map((x) => x.preset)));
 const usable = (d: Detected) => d.folder && !d.blocked;
 
-/** Found here and not added yet: the first list */
+const takenFolders = computed(() => new Set(state.status?.syncs.map((x) => x.folder).filter(Boolean)));
+/** Found here and not added yet: the first list (a marker preset: one row per folder found) */
 const found = computed(() =>
     (detected.value ?? [])
         .filter((d) => usable(d) && !taken.value.has(d.preset))
-        .map((d) => ({ d, p: presetOf(d.preset) }))
-        .filter((x): x is { d: Detected; p: Preset } => Boolean(x.p))
+        .flatMap((d) => {
+            const p = presetOf(d.preset);
+            if (!p) return [];
+            const all = [d.folder!, ...(d.others ?? [])].filter((f) => !takenFolders.value.has(f));
+            return all.map((f) => ({ p, folder: f, key: `${p.id}:${f}` }));
+        })
 );
-/** Every other known emulator (not found here, or blocked) */
-const others = computed(() =>
-    PRESETS.filter((p) => p.kind !== 'ludusavi' && !found.value.some((f) => f.p.id === p.id))
+const SECTIONS: { group: Group; label: string; icon: 'folderOpen' | 'notes' | 'game' }[] = [
+    { group: 'files', label: 'Files', icon: 'folderOpen' },
+    { group: 'notes', label: 'Notes', icon: 'notes' },
+    { group: 'games', label: 'Game saves', icon: 'game' },
+];
+/** Every other known preset, by section (not found here, or blocked) */
+const sections = computed(() =>
+    SECTIONS.map((s) => ({
+        ...s,
+        items: PRESETS.filter(
+            (p) => p.kind !== 'ludusavi' && groupOf(p) === s.group && !found.value.some((f) => f.p.id === p.id)
+        ),
+    })).filter((s) => s.items.length || (s.group === 'games' && linux.value))
 );
+
+// Encrypted from the start (docs/options.md §7): a passphrase typed twice
+const encrypt = ref(false);
+const pass = ref('');
+const again = ref('');
+const passOk = computed(() => !encrypt.value || (pass.value.length >= 8 && pass.value === again.value));
 
 watch(open, async (o) => {
     if (!o) return;
     saving.value = false;
+    [encrypt.value, pass.value, again.value] = [false, '', ''];
     query.value = '';
     games.value = null;
     if (props.setup) {
@@ -57,12 +82,14 @@ watch(open, async (o) => {
     }
 });
 
-async function choose(p: Preset | null, label?: string) {
+async function choose(p: Preset | null, label?: string, at?: string) {
     preset.value = p;
-    name.value = label ?? p?.name ?? '';
+    // A marker preset's folder is named after itself ("Work notes"), the others after the preset
+    name.value = label ?? (p?.kind === 'marker' && at ? (at.split('/').pop() ?? p.name) : (p?.name ?? ''));
     blocked.value = false;
     folder.value = null;
-    if (p) {
+    if (at) folder.value = at;
+    else if (p) {
         const all = detected.value ?? (await loadDetected());
         const d = all.find((x) => x.preset === p.id);
         if (d?.folder && !d.blocked) folder.value = d.folder;
@@ -116,14 +143,20 @@ function choosePc(g: PcGame) {
     step.value = 'where';
 }
 
-const canSave = computed(() => Boolean(folder.value && name.value.trim()) && !saving.value);
+const canSave = computed(() => Boolean(folder.value && name.value.trim()) && passOk.value && !saving.value);
 async function save() {
     if (!canSave.value || !folder.value) return;
     saving.value = true;
     const r = props.setup
         ? await act(() => carry.setFolder({ id: props.setup!.id, folder: folder.value! }), 'Set up. Syncing.')
         : await act(
-              () => carry.addSync({ name: name.value.trim(), preset: preset.value?.id ?? '', folder: folder.value! }),
+              () =>
+                  carry.addSync({
+                      name: name.value.trim(),
+                      preset: preset.value?.id ?? '',
+                      folder: folder.value!,
+                      passphrase: encrypt.value ? pass.value : undefined,
+                  }),
               `${name.value.trim()} added.`
           );
     saving.value = false;
@@ -188,31 +221,31 @@ const hint = computed(() => {
                         </div>
                     </section>
                     <section v-if="found.length" class="group">
-                        <div class="sec-label"><Icon name="found" :size="18" /> Game saves found here</div>
+                        <div class="sec-label"><Icon name="found" :size="18" /> Found here</div>
                         <div class="linked">
                             <button
                                 v-for="f in found"
-                                :key="f.p.id"
+                                :key="f.key"
                                 type="button"
                                 class="list-row pick st"
-                                @click="choose(f.p)"
+                                @click="choose(f.p, undefined, f.folder)"
                             >
                                 <Icon :name="f.p.icon" :size="20" />
                                 <span class="grow">
-                                    <span class="name">{{ f.p.name }}</span>
-                                    <span class="muted small path">{{ folderText(f.d.folder) }}</span>
+                                    <span class="name">{{
+                                        f.p.kind === 'marker' ? f.folder.split('/').pop() : f.p.name
+                                    }}</span>
+                                    <span class="muted small path">{{ folderText(f.folder) }}</span>
                                 </span>
                                 <Icon name="chevronRight" :size="20" />
                             </button>
                         </div>
                     </section>
-                    <section class="group">
-                        <div class="sec-label">
-                            <Icon name="game" :size="18" /> {{ found.length ? 'More game saves' : 'Game saves' }}
-                        </div>
+                    <section v-for="sec in sections" :key="sec.group" class="group">
+                        <div class="sec-label"><Icon :name="sec.icon" :size="18" /> {{ sec.label }}</div>
                         <div class="linked">
                             <button
-                                v-for="p in others"
+                                v-for="p in sec.items"
                                 :key="p.id"
                                 type="button"
                                 class="list-row pick st"
@@ -225,7 +258,12 @@ const hint = computed(() => {
                                 </span>
                                 <Icon name="chevronRight" :size="20" />
                             </button>
-                            <button v-if="linux" type="button" class="list-row pick st" @click="openPc">
+                            <button
+                                v-if="sec.group === 'games' && linux"
+                                type="button"
+                                class="list-row pick st"
+                                @click="openPc"
+                            >
                                 <Icon name="pc" :size="20" />
                                 <span class="grow">
                                     <span class="name">Steam or PC game</span>
@@ -290,6 +328,32 @@ const hint = computed(() => {
                     </p>
                 </Collapse>
                 <p v-if="preset?.note" class="muted small">{{ preset.note }}</p>
+                <div v-if="!props.setup" class="linked">
+                    <SwitchRow
+                        v-model="encrypt"
+                        label="Encrypt"
+                        :hint="encrypt ? 'Only this passphrase opens it.' : 'Plain files on your storage.'"
+                        icon="lock"
+                    />
+                </div>
+                <M3Reveal :show="encrypt && !props.setup">
+                    <div class="crypt">
+                        <label class="tf">
+                            <span class="lbl">Passphrase</span>
+                            <input v-model="pass" type="password" autocomplete="new-password" enterkeyhint="next" />
+                            <span v-if="pass && pass.length < 8" class="hint">At least 8 characters.</span>
+                        </label>
+                        <label class="tf">
+                            <span class="lbl">Again</span>
+                            <input v-model="again" type="password" autocomplete="new-password" enterkeyhint="done" />
+                            <span v-if="again && again !== pass" class="hint">Not the same.</span>
+                        </label>
+                        <p class="note small warn">
+                            <Icon name="alert" :size="18" /> If you forget it, nobody can open these files. Not even
+                            Carry.
+                        </p>
+                    </div>
+                </M3Reveal>
                 <p v-if="props.setup" class="muted small">
                     Files on both sides are kept: the newest wins, the other becomes a version.
                 </p>
@@ -350,6 +414,11 @@ const hint = computed(() => {
 .note.warn {
     background: var(--tc);
     color: var(--on-tc);
+}
+.crypt {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 .none {
     text-align: center;

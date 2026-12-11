@@ -8,6 +8,8 @@ enum class ErrorCode(val id: String) {
     ACCESS("access"),
     BUSY("busy"),
     CANCELLED("cancelled"),
+    /** An encrypted sync's passphrase is needed, or was wrong (docs/options.md §7) */
+    LOCKED("locked"),
     IO("io"),
 }
 

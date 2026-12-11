@@ -2,10 +2,12 @@
 //! `carry.json` and `state.json`, the local scan, and the runs against any [`storage::Storage`].
 //! Everything here is testable with [`storage::MemStorage`].
 
+pub mod crypto;
 pub mod error;
 pub mod glob;
 pub mod hash;
 pub mod ids;
+pub mod layout;
 pub mod library;
 pub mod merge;
 pub mod model;
@@ -15,6 +17,7 @@ pub mod restore;
 pub mod run;
 pub mod scan;
 pub mod storage;
+pub mod throttle;
 
 pub use error::{Code, Error, Result};
 

@@ -3,16 +3,43 @@ package casa.mignon.carry.core
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** carry.json's `syncs[]` */
-data class LibSync(val id: String, val name: String, val preset: String, val created: Long) {
+/**
+ * carry.json's `syncs[]`. [skip], [crypto] and [replaces] are shared by every device
+ * (docs/options.md §1): the person's skip patterns, the wrapped folder key of an encrypted sync,
+ * and the sync this one took over when encryption was turned on or off.
+ */
+data class LibSync(
+    val id: String,
+    val name: String,
+    val preset: String,
+    val created: Long,
+    val skip: List<String> = emptyList(),
+    val crypto: CryptoInfo? = null,
+    val replaces: String? = null,
+) {
     var extra: JSONObject? = null
 
-    fun toJson(): JSONObject = copyExtra(extra, KEYS).put("id", id).put("name", name).put("preset", preset).put("created", created)
+    val encrypted: Boolean get() = crypto != null
+
+    fun toJson(): JSONObject {
+        val o = copyExtra(extra, KEYS).put("id", id).put("name", name).put("preset", preset).put("created", created)
+            .put("skip", JSONArray(skip)).put("crypto", crypto?.toJson() ?: JSONObject.NULL)
+        if (replaces != null) o.put("replaces", replaces)
+        return o
+    }
+
+    /** A changed copy that keeps the unknown keys. */
+    fun with(name: String = this.name, skip: List<String> = this.skip, crypto: CryptoInfo? = this.crypto) =
+        copy(name = name, skip = skip, crypto = crypto).also { it.extra = extra }
 
     companion object {
-        private val KEYS = setOf("id", "name", "preset", "created")
-        fun parse(o: JSONObject) = LibSync(o.optString("id"), o.optString("name"), o.optString("preset"), o.optLong("created"))
-            .also { it.extra = extraOf(o, KEYS) }
+        private val KEYS = setOf("id", "name", "preset", "created", "skip", "crypto", "replaces")
+        fun parse(o: JSONObject) = LibSync(
+            o.optString("id"), o.optString("name"), o.optString("preset"), o.optLong("created"),
+            o.optJSONArray("skip")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+            if (o.isNull("crypto")) null else CryptoInfo.parse(o.optJSONObject("crypto")),
+            o.optString("replaces").ifEmpty { null },
+        ).also { it.extra = extraOf(o, KEYS) }
     }
 }
 

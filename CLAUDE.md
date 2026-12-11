@@ -70,7 +70,7 @@ CHROMIUM=/usr/bin/google-chrome-stable PW_MODULES=<node_modules with playwright-
 
 ```sh
 npm install && npm run format:check && npm run lint     # root: format and lint everything
-node --test spec/merge.test.mjs                         # the merge cases against the reference
+node --test spec/*.test.mjs                             # the shared cases (merge, skip, crypto)
 cd web && npm install && npm run build && npm test      # vue-tsc + vite, then node:test
 cd web && npm run icons                                 # the icon font, after adding a name to icons.ts
 ```

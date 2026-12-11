@@ -20,6 +20,18 @@ enum class Action(val id: String) {
 
 data class Step(val path: String, val action: Action)
 
+/** How this device takes part in a sync (docs/options.md §2): never shared. */
+enum class Mode(val id: String) {
+    BOTH("both"),
+    /** A one-way source: uploads, never changes this folder from the storage */
+    SEND("send"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: BOTH
+    }
+}
+
 /** The three-way merge, the same as spec/merge.mjs and the Rust side: checked against spec/fixtures/merge.json. */
 object Merge {
     const val WRITING_MS = 3000L
@@ -53,4 +65,21 @@ object Merge {
     }
 
     private fun differs(a: FileEntry?, b: FileEntry?) = a?.hash != b?.hash
+
+    /**
+     * What a device in [Mode.SEND] keeps of a plan (spec/merge.mjs `direct`). A dropped action leaves
+     * that path's base as it was, so the next run plans and drops it again: stable, nothing to remember.
+     */
+    fun direct(steps: List<Step>, mode: Mode, keepDeleted: Boolean): List<Step> {
+        if (mode != Mode.SEND) return steps
+        return steps.mapNotNull { s ->
+            when (s.action) {
+                Action.DOWNLOAD, Action.DELETE_LOCAL -> null
+                Action.DELETE_REMOTE -> if (keepDeleted) null else s
+                // This device wins: the storage's copy becomes a version, as for any upload
+                Action.KEEP_LOCAL -> Step(s.path, Action.UPLOAD)
+                else -> s
+            }
+        }
+    }
 }

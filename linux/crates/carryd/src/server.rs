@@ -2,6 +2,7 @@
 //! answer; events go to every connected client.
 
 use crate::daemon::{Daemon, Events};
+use crate::desktop::Note;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -44,6 +45,10 @@ impl Events for Clients {
     }
     fn has_clients(&self) -> bool {
         !self.list.lock().unwrap().is_empty()
+    }
+    fn notify(&self, note: Note) {
+        // a D-Bus call can wait up to 3 s for a busy notification server: not on the run's thread
+        std::thread::spawn(move || crate::desktop::show(&note));
     }
 }
 

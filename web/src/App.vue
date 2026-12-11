@@ -2,7 +2,7 @@
 // Root: the shell with the current page once the native side's status is read, confirmations and the
 // snackbar. No sign-in: the storage's own sign-in happens in the browser (ConnectCard).
 import { computed, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { App as CapApp } from '@capacitor/app';
 import { pageLeft } from '@beedywool/kit/lib/pageLeave';
 import AppShell from '@beedywool/kit/components/AppShell.vue';
@@ -12,16 +12,23 @@ import ConfirmDialog from '@beedywool/kit/components/ConfirmDialog.vue';
 import { pageKey as keyOf } from '@beedywool/kit/lib/settingsTabs';
 import { NAV } from './app';
 import { refresh, start, state } from './lib/state';
-import { shell } from './lib/native';
+import { carry, shell } from './lib/native';
+
+const opened = () => void carry.opened().catch(() => {});
 
 const route = useRoute();
+const router = useRouter();
+// A notification, the widget or the tile opened Carry on a page (Android)
+carry.onOpen((path) => void router.push(path));
 const pageKey = computed(() => keyOf(route));
 
 onMounted(() => {
-    void start();
-    // Back from Android's settings (file access, battery) or the browser's sign-in: read the status again
-    if (shell === 'android') void CapApp.addListener('resume', () => void refresh()).catch(() => {});
-    else window.addEventListener('focus', () => void refresh());
+    void start().then(opened);
+    // Back in front (from another app, Android's settings, the browser's sign-in): read the status
+    // again, and let the native side catch up with the other devices (sync.md, "When a device syncs")
+    const back = () => void refresh().then(opened);
+    if (shell === 'android') void CapApp.addListener('resume', back).catch(() => {});
+    else window.addEventListener('focus', back);
 });
 </script>
 

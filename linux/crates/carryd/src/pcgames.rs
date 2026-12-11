@@ -521,9 +521,9 @@ fn expand(pattern: &str, nocase: bool) -> Option<PathBuf> {
                         (part.to_string(), name.clone())
                     };
                     let pat = a.replace("**", "*");
-                    if carry_core::glob::glob_match(pat.as_bytes(), b.as_bytes())
-                        && (last || e.path().is_dir())
-                    {
+                    let (pat, b): (Vec<char>, Vec<char>) =
+                        (pat.chars().collect(), b.chars().collect());
+                    if carry_core::glob::glob_match(&pat, &b) && (last || e.path().is_dir()) {
                         next.push(e.path());
                     }
                 }
@@ -641,11 +641,7 @@ Celeste:
     fn finds_linux_and_proton_saves() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        let env = Env {
-            home: h.into(),
-            config: h.join(".config"),
-            data: h.join(".local/share"),
-        };
+        let env = Env::at(h);
         let games = index();
         let steam = Steam::find(&env);
         assert!(resolve(&games[0], &env, &steam).is_none());
@@ -683,11 +679,7 @@ Celeste:
         let mut f = fs::File::create(cache.path().join(INDEX)).unwrap();
         build_index(SAMPLE.as_bytes(), &mut f).unwrap();
         let home = tempfile::tempdir().unwrap();
-        let env = Env {
-            home: home.path().into(),
-            config: home.path().join("c"),
-            data: home.path().join("d"),
-        };
+        let env = Env::at(home.path());
         let r = search(cache.path(), &env, "  KNIGHT ").unwrap();
         assert_eq!(
             r,

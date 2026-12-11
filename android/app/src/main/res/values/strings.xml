@@ -8,4 +8,9 @@
     <string name="channel_problems">Sync problems</string>
     <string name="watching">Watching your saves</string>
     <string name="sync_failed">Carry couldn\'t sync</string>
+    <string name="channel_new">New files</string>
+    <string name="channel_conflicts">Conflicts</string>
+    <string name="tile_label">Carry</string>
+    <string name="widget_description">Your syncs and a Sync now button.</string>
+    <string name="sync_now">Sync now</string>
 </resources>

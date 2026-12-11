@@ -4,6 +4,8 @@
 
 mod config;
 mod daemon;
+mod desktop;
+mod gates;
 mod google;
 mod paths;
 mod pcgames;
@@ -41,6 +43,7 @@ fn main() {
     let daemon = Arc::new(daemon::Daemon::new(dirs, clients.clone()));
     let (tx, rx) = std::sync::mpsc::channel();
     *daemon.sched.lock().unwrap() = Some(tx.clone());
+    desktop::watch_system(tx.clone());
     let d = daemon.clone();
     std::thread::Builder::new()
         .name("scheduler".into())

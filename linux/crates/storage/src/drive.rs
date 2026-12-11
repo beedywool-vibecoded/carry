@@ -3,12 +3,13 @@
 //! with PKCE. The refresh token is kept on the device (carryd writes it 0600).
 
 use crate::http::{
-    Agent, Body, Response, agent, encode, form, header, random_token, read_body, read_json,
-    unreachable,
+    Agent, Body, Response, SendBody, agent, encode, form, header, random_token, read_body,
+    read_json, unreachable,
 };
 use base64::Engine;
 use carry_core::model::StorageKind;
 use carry_core::storage::Storage;
+use carry_core::throttle::Limited;
 use carry_core::{Code, Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -255,8 +256,12 @@ type MakeRequest<'a> =
 
 enum Up<'a> {
     Bytes(&'a [u8]),
-    File(&'a Path),
+    /// a file from the disk, with its mark (kept in appProperties)
+    File(&'a Path, Option<&'a str>),
 }
+
+/// The appProperties key of a file's mark (`Storage::mark`).
+const MARK: &str = "carryMark";
 
 impl Drive {
     pub fn new(client: OAuthClient, ep: Endpoints, account: &DriveAccount) -> Self {
@@ -501,18 +506,22 @@ impl Drive {
     fn write_once(&self, path: &str, id: Option<&str>, body: &Up) -> Result<Option<String>> {
         let size = match &body {
             Up::Bytes(b) => b.len() as u64,
-            Up::File(p) => std::fs::metadata(p).map_err(|e| Error::local(p, &e))?.len(),
+            Up::File(p, _) => std::fs::metadata(p).map_err(|e| Error::local(p, &e))?.len(),
         };
         let (dir, name) = split(path);
         let parent = match id {
             Some(_) => None,
             None => Some(self.resolve(dir, true)?.ok_or_else(confused)?.id),
         };
-        let meta = match &parent {
+        let mut meta = match &parent {
             Some(p) => json!({ "name": name, "parents": [p] }),
             None => json!({}),
+        };
+        if let Up::File(_, mark) = body {
+            // null removes an older mark: the content changed
+            meta["appProperties"] = json!({ MARK: mark });
         }
-        .to_string();
+        let meta = meta.to_string();
         let target = match id {
             Some(id) => format!("{}/files/{id}", self.ep.upload),
             None => format!("{}/files", self.ep.upload),
@@ -520,7 +529,7 @@ impl Drive {
         let read_all = |b: &Up| -> Result<Vec<u8>> {
             match b {
                 Up::Bytes(b) => Ok(b.to_vec()),
-                Up::File(p) => std::fs::read(p).map_err(|e| Error::local(p, &e)),
+                Up::File(p, _) => std::fs::read(p).map_err(|e| Error::local(p, &e)),
             }
         };
         let mut resp = if size <= SIMPLE_MAX {
@@ -534,11 +543,17 @@ impl Drive {
             multipart.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
             let url = format!("{target}?uploadType=multipart&fields=id");
             let ctype = format!("multipart/related; boundary={boundary}");
+            let throttled = matches!(body, Up::File(..));
             self.call(&|a, auth| {
                 let r = a.request_builder(if id.is_some() { "PATCH" } else { "POST" }, &url);
-                r.header("Authorization", auth)
-                    .content_type(&ctype)
-                    .send(&multipart[..])
+                let r = r.header("Authorization", auth).content_type(&ctype);
+                if throttled {
+                    let mut reader = Limited(&multipart[..]);
+                    r.header("Content-Length", multipart.len().to_string())
+                        .send(SendBody::from_reader(&mut reader))
+                } else {
+                    r.send(&multipart[..])
+                }
             })?
         } else {
             // a resumable session, sent in one piece: the file streams from the disk
@@ -555,12 +570,14 @@ impl Drive {
             }
             check(&mut start)?;
             let session = header(&start, "location").ok_or_else(confused)?;
-            let Up::File(src) = *body else {
+            let Up::File(src, _) = *body else {
                 unreachable!("big writes are files")
             };
             self.call(&|a, _| {
                 let file = std::fs::File::open(src).map_err(ureq::Error::Io)?;
-                a.put(&session).send(file)
+                a.put(&session)
+                    .header("Content-Length", size.to_string())
+                    .send(SendBody::from_owned_reader(Limited(file)))
             })?
         };
         if resp.status().as_u16() == 404 {
@@ -656,6 +673,10 @@ impl Storage for Drive {
         })
     }
 
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        self.with_file(path, |id| self.version(id))
+    }
+
     fn put_if(&self, path: &str, data: &[u8], expected: Option<&str>) -> Result<bool> {
         let current = self.resolve(path, false)?;
         match (current, expected) {
@@ -683,9 +704,25 @@ impl Storage for Drive {
         }
     }
 
-    fn upload(&self, path: &str, src: &Path) -> Result<()> {
+    fn upload(&self, path: &str, src: &Path, mark: Option<&str>) -> Result<()> {
         let id = self.resolve(path, false)?.map(|m| m.id);
-        self.write(path, id.as_deref(), Up::File(src)).map(|_| ())
+        self.write(path, id.as_deref(), Up::File(src, mark))
+            .map(|_| ())
+    }
+
+    fn mark(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .with_file(path, |id| {
+                let url = format!("{}/files/{id}?fields=appProperties,trashed", self.ep.api);
+                Ok(self.get_json(&url)?.map(|v| {
+                    if v["trashed"] == true {
+                        None
+                    } else {
+                        v["appProperties"][MARK].as_str().map(String::from)
+                    }
+                }))
+            })?
+            .flatten())
     }
 
     fn download(&self, path: &str, dst: &mut dyn Write) -> Result<bool> {
@@ -700,7 +737,7 @@ impl Storage for Drive {
             check(&mut resp)?;
             let mut reader = resp.body_mut().as_reader();
             let mut dst = dst.lock().unwrap();
-            std::io::copy(&mut reader, &mut *dst).map_err(|e| {
+            std::io::copy(&mut reader, &mut Limited(&mut *dst)).map_err(|e| {
                 eprintln!("carry: Google Drive download {path}: {e}");
                 Error::new(Code::Offline, "Google Drive can't be reached.")
             })?;

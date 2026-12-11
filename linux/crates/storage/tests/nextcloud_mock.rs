@@ -18,6 +18,8 @@ const PASSWORD: &str = "app-password";
 struct Dav {
     files: BTreeMap<String, (Vec<u8>, u64)>,
     dirs: BTreeSet<String>,
+    /// OC-Checksum per file, as Nextcloud keeps it
+    marks: BTreeMap<String, String>,
     etag: u64,
     polls: u32,
     full: bool,
@@ -128,6 +130,10 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
             }
             d.etag += 1;
             let t = d.etag;
+            match head(rq, "OC-Checksum") {
+                Some(m) => d.marks.insert(p.clone(), m),
+                None => d.marks.remove(&p),
+            };
             let existed = d.files.insert(p, (body, t)).is_some();
             (
                 if existed { 204 } else { 201 },
@@ -157,9 +163,16 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
             if !d.dirs.contains(&parent(&dest)) {
                 return ok(409);
             }
-            if method == "MOVE" {
+            let mark = if method == "MOVE" {
                 d.files.remove(&p);
-            }
+                d.marks.remove(&p)
+            } else {
+                d.marks.get(&p).cloned()
+            };
+            match mark {
+                Some(m) => d.marks.insert(dest.clone(), m),
+                None => d.marks.remove(&dest),
+            };
             d.etag += 1;
             let t = d.etag;
             d.files.insert(dest, (f.0, t));
@@ -169,6 +182,7 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
             let prefix = format!("{p}/");
             let before = d.files.len() + d.dirs.len();
             d.files.retain(|k, _| k != &p && !k.starts_with(&prefix));
+            d.marks.retain(|k, _| k != &p && !k.starts_with(&prefix));
             d.dirs.retain(|k| k != &p && !k.starts_with(&prefix));
             if before == d.files.len() + d.dirs.len() {
                 ok(404)
@@ -181,7 +195,11 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
             let mut out = String::from(
                 r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">"#,
             );
+            let marks = d.marks.clone();
             let entry = |out: &mut String, path: &str, dir: bool, size: u64, etag: &str| {
+                let sums = marks.get(path).map_or(String::new(), |m| {
+                    format!("<oc:checksums><oc:checksum>{m}</oc:checksum></oc:checksums>")
+                });
                 let href = format!("{ROOT}/{}", carry_storage::http::encode_path(path));
                 let rt = if dir { "<d:collection/>" } else { "" };
                 let len = if dir {
@@ -190,8 +208,8 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
                     format!("<d:getcontentlength>{size}</d:getcontentlength>")
                 };
                 out.push_str(&format!(
-                    "<d:response><d:href>{href}{}</d:href><d:propstat><d:prop><d:resourcetype>{rt}</d:resourcetype>{len}<d:getetag>&quot;{etag}&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
-                    if dir { "/" } else { "" }
+                    "<d:response><d:href>{href}{}</d:href><d:propstat><d:prop><d:resourcetype>{rt}</d:resourcetype>{len}<d:getetag>&quot;{etag}&quot;</d:getetag>{sums}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+                    if dir { "/" } else { "" },
                 ));
             };
             if let Some((data, t)) = d.files.get(&p) {
@@ -276,6 +294,15 @@ fn two_devices_through_webdav() {
     let a = Nextcloud::new(&account(&base));
     let b = Nextcloud::new(&account(&base));
     common::two_devices(&a, &b);
+}
+
+#[test]
+fn encrypted_through_webdav() {
+    allow_local();
+    let (base, _dav) = start();
+    let a = Nextcloud::new(&account(&base));
+    let b = Nextcloud::new(&account(&base));
+    common::encrypted(&a, &b, true);
 }
 
 #[test]

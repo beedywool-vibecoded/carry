@@ -15,6 +15,12 @@ export const router = createRouter({
             meta: { title: 'Folder' },
         },
         {
+            path: '/sync/:id/files',
+            name: 'files',
+            component: () => import('./views/FilesView.vue'),
+            meta: { title: 'Files' },
+        },
+        {
             path: '/settings/:tab?',
             name: 'settings',
             component: () => import('./views/SettingsView.vue'),

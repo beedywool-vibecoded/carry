@@ -6,11 +6,12 @@ export const STORAGE_NAMES: Record<StorageKind, string> = { drive: 'Google Drive
 
 /** One line on how a sync is doing. `ago` is the kit's (passed in, so tests need no Vue) */
 export function stateText(x: SyncInfo, ago: (ms: number) => string): string {
+    if (x.locked) return 'Locked: needs its passphrase';
     switch (x.state) {
         case 'syncing':
             return 'Syncing';
         case 'waiting':
-            return 'Waiting for the next sync';
+            return x.waiting ? x.waiting.replace(/\.$/, '') : 'Waiting for the next sync';
         case 'error':
             return x.error || 'The last sync failed.';
         case 'off':

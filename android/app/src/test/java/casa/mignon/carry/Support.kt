@@ -52,14 +52,15 @@ class MemoryStorage(override val kind: StorageKind = StorageKind.NEXTCLOUD) : St
         tokens[path] = ++counter
     }
 
-    override fun readText(path: String): Tagged? = files[path]?.let { Tagged(String(it), tokens[path].toString()) }
+    override fun readBytes(path: String): Tagged? = files[path]?.let { Tagged(it.copyOf(), tokens[path].toString()) }
 
-    override fun writeText(path: String, text: String, token: String?) {
+    override fun writeBytes(path: String, bytes: ByteArray, token: String?) {
         beforeWrite?.invoke(path)
         val current = if (files.containsKey(path)) tokens[path].toString() else null
         if (current != token) throw StaleException()
         writes++
-        put(path, text)
+        files[path] = bytes.copyOf()
+        tokens[path] = ++counter
     }
 
     /** Every upload and move by destination path, to check nothing is done twice in a run */
@@ -100,6 +101,8 @@ class MemoryStorage(override val kind: StorageKind = StorageKind.NEXTCLOUD) : St
         files[path]?.let { return Item(path.substringAfterLast('/'), false, it.size.toLong()) }
         return if (files.keys.any { it.startsWith("$path/") }) Item(path.substringAfterLast('/'), true, 0) else null
     }
+
+    override fun version(path: String): String? = if (files.containsKey(path)) tokens[path].toString() else null
 
     override fun account() = "test@memory"
 }

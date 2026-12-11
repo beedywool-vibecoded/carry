@@ -202,40 +202,39 @@ class DriveStorage(
         send({ it.url(target).put(source.body()) }) { r -> if (!r.isSuccessful) fail(r) }
     }
 
-    override fun readText(path: String): Tagged? {
+    override fun readBytes(path: String): Tagged? {
         val f = find(path)?.takeIf { !it.folder } ?: return null
         // The version is read before the content: if the file changes in between, the write that
         // follows presents an older version and is refused, never the reverse
         val u = api("drive/v3/files/${f.id}").addQueryParameter("alt", "media").build()
-        val text = send({ it.url(u).get() }) { r ->
+        val bytes = send({ it.url(u).get() }) { r ->
             when {
                 r.code == 404 -> null
-                r.isSuccessful -> r.body!!.string()
+                r.isSuccessful -> r.body!!.bytes()
                 else -> fail(r)
             }
         } ?: return null
-        return Tagged(text, f.version)
+        return Tagged(bytes, f.version)
     }
 
-    override fun writeText(path: String, text: String, token: String?) = withFreshIds {
+    override fun writeBytes(path: String, bytes: ByteArray, token: String?) = withFreshIds {
         val parent = folderId(path.substringBeforeLast('/', ""), true)!!
         val name = path.substringAfterLast('/')
         val current = child(parent, name)
         // Drive has no If-Match: the version is read again right before the write (docs/sync.md)
         if (token == null && current != null) throw StaleException()
         if (token != null && (current == null || current.version != token)) throw StaleException()
-        val bytes = text.toByteArray()
         if (current == null) {
-            val meta = JSONObject().put("name", name).put("parents", JSONArray().put(parent)).put("mimeType", "application/json")
+            val meta = JSONObject().put("name", name).put("parents", JSONArray().put(parent))
             val body = MultipartBody.Builder().setType(RELATED)
                 .addPart(meta.toString().toRequestBody(JSON))
-                .addPart(bytes.toRequestBody(JSON))
+                .addPart(bytes.toRequestBody(BINARY))
                 .build()
             val u = api("upload/drive/v3/files").addQueryParameter("uploadType", "multipart").addQueryParameter("fields", "id").build()
             send({ it.url(u).post(body) }) { r -> if (r.code == 404) throw NotFound() else if (!r.isSuccessful) fail(r) }
         } else {
             val u = api("upload/drive/v3/files/${current.id}").addQueryParameter("uploadType", "media").addQueryParameter("fields", "id").build()
-            send({ it.url(u).patch(bytes.toRequestBody(JSON)) }) { r -> if (!r.isSuccessful) fail(r) }
+            send({ it.url(u).patch(bytes.toRequestBody(BINARY)) }) { r -> if (!r.isSuccessful) fail(r) }
         }
     }
 
@@ -285,13 +284,16 @@ class DriveStorage(
 
     override fun stat(path: String): Item? {
         if (path.isEmpty()) return rootId(false)?.let { Item("Carry", true, 0) }
-        return find(path)?.let { Item(it.name, it.folder, it.size) }
+        return find(path)?.let { Item(it.name, it.folder, it.size, it.version) }
     }
+
+    override fun version(path: String): String? = find(path)?.takeIf { !it.folder }?.version
 
     companion object {
         const val FOLDER = "application/vnd.google-apps.folder"
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val RELATED = "multipart/related".toMediaType()
+        private val BINARY = "application/octet-stream".toMediaType()
 
         /** Drive's query strings quote names with ' and escape \ and ' */
         fun esc(s: String) = s.replace("\\", "\\\\").replace("'", "\\'")

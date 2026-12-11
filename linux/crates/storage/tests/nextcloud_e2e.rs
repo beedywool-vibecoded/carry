@@ -107,6 +107,9 @@ fn real_nextcloud() {
         fn get(&self, p: &str) -> carry_core::Result<Option<(Vec<u8>, String)>> {
             self.inner.get(p)
         }
+        fn version(&self, p: &str) -> carry_core::Result<Option<String>> {
+            self.inner.version(p)
+        }
         fn put_if(&self, p: &str, d: &[u8], e: Option<&str>) -> carry_core::Result<bool> {
             if !std::mem::replace(&mut *self.done.lock().unwrap(), true) {
                 let (_, tag) = self.other.get(p).unwrap().unwrap();
@@ -114,8 +117,11 @@ fn real_nextcloud() {
             }
             self.inner.put_if(p, d, e)
         }
-        fn upload(&self, p: &str, s: &std::path::Path) -> carry_core::Result<()> {
-            self.inner.upload(p, s)
+        fn upload(&self, p: &str, s: &std::path::Path, m: Option<&str>) -> carry_core::Result<()> {
+            self.inner.upload(p, s, m)
+        }
+        fn mark(&self, p: &str) -> carry_core::Result<Option<String>> {
+            self.inner.mark(p)
         }
         fn download(&self, p: &str, d: &mut dyn std::io::Write) -> carry_core::Result<bool> {
             self.inner.download(p, d)
@@ -140,17 +146,8 @@ fn real_nextcloud() {
         done: Default::default(),
     };
     let rev = common::state(&a).rev;
-    let ctx = Ctx {
-        storage: &racing,
-        sync: common::SYNC,
-        folder: da.dir.path(),
-        device: "deva",
-        skip: &skip,
-        keep_versions: 10,
-        now: &common::now,
-        label: "",
-        progress: &|_| {},
-    };
+    let mut ctx = Ctx::new(&racing, common::SYNC, da.dir.path(), "deva", &skip);
+    ctx.now = &common::now;
     let out = run(&ctx, &da.base).unwrap();
     assert!(out.state.files.contains_key("x.sav"));
     assert_eq!(
@@ -158,6 +155,9 @@ fn real_nextcloud() {
         rev + 2,
         "b's write, then a's retried one"
     );
+
+    // an encrypted sync through the real server (marks, sealed blobs, hidden names)
+    common::encrypted(&a, &b, true);
 
     // moving the library away and back keeps every byte
     library::update(&a, |l| {

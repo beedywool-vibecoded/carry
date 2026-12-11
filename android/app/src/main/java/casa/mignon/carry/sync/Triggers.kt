@@ -27,6 +27,7 @@ object Triggers {
         if (active && s.whenMode == "schedule") {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiresCharging(s.chargingOnly)
                 .build()
             val req = PeriodicWorkRequestBuilder<SyncWorker>(s.every.coerceAtLeast(15).toLong(), TimeUnit.MINUTES)
                 .setConstraints(constraints)
@@ -35,5 +36,6 @@ object Triggers {
         } else {
             wm.cancelUniqueWork(WORK)
         }
+        Surfaces.changed()
     }
 }

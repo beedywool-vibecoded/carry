@@ -13,6 +13,8 @@ pub enum Code {
     Access,
     Busy,
     Cancelled,
+    /// An encrypted sync needs its passphrase, or it was wrong (docs/options.md §7).
+    Locked,
     Io,
 }
 
@@ -39,6 +41,9 @@ impl Error {
     }
     pub fn busy(message: impl Into<String>) -> Self {
         Self::new(Code::Busy, message)
+    }
+    pub fn locked(message: impl Into<String>) -> Self {
+        Self::new(Code::Locked, message)
     }
     pub fn cancelled(message: impl Into<String>) -> Self {
         Self::new(Code::Cancelled, message)

@@ -2,7 +2,14 @@ package casa.mignon.carry
 
 import casa.mignon.carry.core.Action
 import casa.mignon.carry.core.CarryException
+import casa.mignon.carry.core.Crypto
 import casa.mignon.carry.core.FileEntry
+import casa.mignon.carry.core.Journal
+import casa.mignon.carry.core.MemoryJournal
+import casa.mignon.carry.core.Mode
+import casa.mignon.carry.core.SealedStorage
+import casa.mignon.carry.core.SyncOptions
+import casa.mignon.carry.storage.Storage
 import casa.mignon.carry.core.Layout
 import casa.mignon.carry.core.Library
 import casa.mignon.carry.core.MoveLibrary
@@ -30,7 +37,13 @@ class SyncRunnerTest {
     private var clock = 1_765_400_000_000L
     private val id = "k3m9x2"
 
-    private inner class Device(val name: String, val keep: Int = 10) {
+    private inner class Device(
+        val name: String,
+        val keep: Int = 10,
+        var options: SyncOptions = SyncOptions(),
+        val journal: Journal = MemoryJournal(),
+        var store: Storage = storage,
+    ) {
         val dir = tempDir()
         var base: Map<String, FileEntry> = emptyMap()
         val folder = FileFolder(dir)
@@ -44,7 +57,8 @@ class SyncRunnerTest {
 
         fun read(path: String) = File(dir, path).takeIf { it.exists() }?.readText()
 
-        fun run(skip: Skip = Skip()) = SyncRunner(storage, name, keep, { clock }).run(id, folder, skip, base).also { base = it.base }
+        fun run(skip: Skip = Skip()) =
+            SyncRunner(store, name, keep, { clock }, options = options, journal = journal).run(id, folder, skip, base).also { base = it.base }
     }
 
     private fun state() = SyncState.parse(storage.text(Layout.state(id))!!)
@@ -69,8 +83,9 @@ class SyncRunnerTest {
         assertEquals(state().files["SNES/zelda.srm"]!!.modified, f.lastModified())
         // No temporary file left beside it
         assertEquals(listOf("zelda.srm"), f.parentFile.list()!!.toList())
-        // Nothing changed on the storage: no write
-        assertEquals(1, state().rev)
+        // Only the activity entry is written (docs/options.md §5: every run that changed something)
+        assertEquals(2, state().rev)
+        assertEquals(1, state().activity.first().down)
 
         // Nothing to do the second time, and the file isn't read again
         val again = b.run()
@@ -234,7 +249,8 @@ class SyncRunnerTest {
         b.run()
         val s = state()
         assertEquals(setOf("a.srm", "b.srm", "c.srm"), s.files.keys)
-        assertEquals(3, s.rev)
+        // a, b's download (activity), a's c, b's retry
+        assertEquals(4, s.rev)
         assertEquals("c", b.read("c.srm"))
     }
 
@@ -284,7 +300,8 @@ class SyncRunnerTest {
         assertEquals(setOf(Layout.file(id, "a.srm"), Layout.file(id, "new.srm")), storage.uploads.toSet())
         assertEquals(setOf(Layout.file(id, "a.srm"), Layout.file(id, "gone.srm")), storage.moves.toSet())
         val s = state()
-        assertEquals(3, s.rev)
+        // a's run, b's download (activity), the write from elsewhere, b's retry
+        assertEquals(4, s.rev)
         // One version, holding both, listed although the retry had nothing left to move
         val v = s.versions.single()
         assertEquals(setOf("a.srm", "gone.srm"), v.files.toSet())
@@ -442,5 +459,145 @@ class SyncRunnerTest {
         val lib = StateStore.updateLibrary(storage) { it.withMoved(null).withSyncs(it.syncs) .let { l -> l.withDevice(casa.mignon.carry.core.LibDevice("d", "P", "android", 1)) } }
         assertEquals(30, lib.keepVersions)
         assertEquals(1, Library.parse(storage.text(Layout.LIBRARY)!!).devices.size)
+    }
+
+    // ---- 0.2: send only, activity, journal, encryption ----
+
+    @Test
+    fun sendOnlyNeverChangesThisFolder() {
+        val phone = Device("dP", options = SyncOptions(Mode.SEND, keepDeleted = true))
+        val pc = Device("dC")
+        phone.write("DCIM/a.jpg", "a")
+        phone.write("DCIM/b.jpg", "b")
+        phone.run()
+        clock += 60_000
+        pc.run()
+        // The PC adds and changes; the phone frees space
+        clock += 60_000
+        pc.write("from-pc.txt", "x")
+        pc.write("DCIM/a.jpg", "a2")
+        pc.run()
+        File(phone.dir, "DCIM/b.jpg").delete()
+        clock += 60_000
+        val r = phone.run()
+        assertEquals("nothing downloaded", null, phone.read("from-pc.txt"))
+        assertEquals("a", phone.read("DCIM/a.jpg"))
+        assertEquals("b stays on the storage", "b", storage.text(Layout.file(id, "DCIM/b.jpg")))
+        assertTrue(r.steps.none { it.action == Action.DOWNLOAD || it.action == Action.DELETE_REMOTE })
+        // Dropped steps keep their base: the next run plans and drops them again, nothing more
+        clock += 60_000
+        val again = phone.run()
+        assertTrue(again.steps.none { it.action == Action.UPLOAD || it.action == Action.DOWNLOAD })
+        assertEquals("b", storage.text(Layout.file(id, "DCIM/b.jpg")))
+        // keepDeleted off: the removal follows
+        phone.options = SyncOptions(Mode.SEND, keepDeleted = false)
+        clock += 60_000
+        phone.run()
+        assertTrue(state().files["DCIM/b.jpg"]!!.deleted)
+    }
+
+    @Test
+    fun sendOnlyWinsAConflict() {
+        val phone = Device("dP", options = SyncOptions(Mode.SEND))
+        val pc = Device("dC")
+        phone.write("a.txt", "1")
+        phone.run()
+        clock += 60_000
+        pc.run()
+        clock += 60_000
+        pc.write("a.txt", "pc", age = 30_000)
+        pc.run()
+        phone.write("a.txt", "phone", age = 10_000)
+        clock += 60_000
+        phone.run()
+        assertEquals("phone", phone.read("a.txt"))
+        assertEquals("phone", storage.text(Layout.file(id, "a.txt")))
+        val v = state().versions.last()
+        assertEquals("pc", storage.text(Layout.versionFile(id, v.id, "a.txt")))
+    }
+
+    @Test
+    fun activityListsWhatEachRunDid() {
+        val a = Device("dA")
+        val b = Device("dB")
+        for (n in 1..12) a.write("f$n.txt", "$n")
+        a.run()
+        clock += 60_000
+        b.run()
+        clock += 60_000
+        b.run()
+        val act = state().activity
+        assertEquals("a run that did nothing adds nothing", 2, act.size)
+        assertEquals("dB", act[0].device)
+        assertEquals(12, act[0].down)
+        assertEquals(12, act[1].up)
+        assertEquals(10, act[1].paths.size)
+        assertEquals(act[1].paths.sorted(), act[1].paths)
+        // Cut at 50, newest first
+        repeat(60) {
+            clock += 60_000
+            a.write("f1.txt", "again $it")
+            a.run()
+        }
+        assertEquals(50, state().activity.size)
+        assertEquals(clock, state().activity.first().at)
+    }
+
+    @Test
+    fun aCutRunNeitherUploadsNorVersionsAgain() {
+        val journal = MemoryJournal()
+        val a = Device("dA")
+        val b = Device("dB", journal = journal)
+        a.write("big.bin", "v1")
+        a.run()
+        clock += 60_000
+        b.run()
+        clock += 60_000
+        b.write("big.bin", "v2")
+        b.write("new.bin", "n")
+        storage.uploads.clear()
+        storage.moves.clear()
+        // The app is killed after the file work, before state.json is written
+        storage.beforeWrite = { if (it == Layout.state(id)) throw IllegalStateException("killed") }
+        try {
+            b.run()
+            fail("the run should have stopped")
+        } catch (_: IllegalStateException) {
+        }
+        assertTrue(journal.kept.isNotEmpty())
+        storage.beforeWrite = null
+        clock += 60_000
+        b.run()
+        assertEquals(listOf(Layout.file(id, "big.bin"), Layout.file(id, "new.bin")), storage.uploads.sorted())
+        assertEquals(listOf(Layout.file(id, "big.bin")), storage.moves)
+        val v = state().versions.single()
+        assertEquals(listOf("big.bin"), v.files)
+        assertEquals("v1", storage.text(Layout.versionFile(id, v.id, "big.bin")))
+        assertTrue("cleared once state.json is written", journal.kept.isEmpty())
+    }
+
+    @Test
+    fun anEncryptedSyncRunsLikeAnyOther() {
+        val key = Crypto.randomBytes(32)
+        val a = Device("dA", store = SealedStorage(storage, id, key))
+        val b = Device("dB", store = SealedStorage(storage, id, key))
+        a.write("Saves/zelda.srm", "secret save")
+        a.run()
+        assertFalse(storage.files.keys.any { "zelda" in it })
+        assertFalse(storage.files.values.any { String(it).contains("secret") })
+        clock += 60_000
+        b.run()
+        assertEquals("secret save", b.read("Saves/zelda.srm"))
+        clock += 60_000
+        b.write("Saves/zelda.srm", "newer")
+        b.run()
+        clock += 60_000
+        a.run()
+        assertEquals("newer", a.read("Saves/zelda.srm"))
+        val st = SyncState.parse(SealedStorage(storage, id, key).readText(Layout.state(id))!!.text)
+        val v = st.versions.single()
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue(SealedStorage(storage, id, key).download(Layout.versionFile(id, v.id, "Saves/zelda.srm"), out))
+        assertEquals("secret save", out.toString())
     }
 }

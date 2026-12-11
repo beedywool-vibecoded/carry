@@ -2,6 +2,8 @@
 //! the last library seen (to answer `status` offline), one base per sync, and the sign-in tokens
 //! (files mode 0600: no keyring, Steam Deck's Game Mode has none).
 
+use carry_core::crypto::FolderKey;
+use carry_core::merge::Mode;
 use carry_core::model::{Files, Library, StorageKind};
 use carry_storage::{DriveAccount, NextcloudAccount};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -27,6 +29,12 @@ pub struct Settings {
     pub every: u32,
     pub wifi_only: bool,
     pub keep_versions: u32,
+    /// docs/options.md §4
+    pub charging_only: bool,
+    pub pause_while_playing: bool,
+    pub notify_new: bool,
+    /// KB/s for all transfers together, 0 = none
+    pub speed_limit: u32,
 }
 
 impl Default for Settings {
@@ -36,6 +44,10 @@ impl Default for Settings {
             every: 60,
             wifi_only: true,
             keep_versions: 10,
+            charging_only: false,
+            pause_while_playing: false,
+            notify_new: false,
+            speed_limit: 0,
         }
     }
 }
@@ -48,15 +60,52 @@ pub struct StorageConf {
 }
 
 /// One sync on this device.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LocalSync {
     pub folder: Option<String>,
     pub last_sync: i64,
     pub error: String,
+    /// Files were left for the next run (still being written).
     pub waiting: bool,
     pub files: u64,
     pub size: u64,
+    /// state.json's version at this device's last run (`Storage::version`), for the light check
+    pub seen: Option<String>,
+    /// This device's direction and what send only does with deletions (docs/options.md §2).
+    pub mode: Mode,
+    pub keep_deleted: bool,
+    /// Why automatic runs wait ("Waiting for the charger."), '' when they don't.
+    pub held: String,
+}
+
+impl Default for LocalSync {
+    fn default() -> Self {
+        LocalSync {
+            folder: None,
+            last_sync: 0,
+            error: String::new(),
+            waiting: false,
+            files: 0,
+            size: 0,
+            seen: None,
+            mode: Mode::Both,
+            keep_deleted: true,
+            held: String::new(),
+        }
+    }
+}
+
+impl LocalSync {
+    /// A fresh start in `folder`, keeping this device's options.
+    pub fn moved_to(&self, folder: &str) -> LocalSync {
+        LocalSync {
+            folder: Some(folder.to_string()),
+            mode: self.mode,
+            keep_deleted: self.keep_deleted,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -152,6 +201,39 @@ impl Store {
 
     pub fn delete_all_bases(&self) {
         let _ = fs::remove_dir_all(self.dir.join("bases"));
+    }
+
+    fn key_path(&self, sync: &str) -> PathBuf {
+        self.dir.join("keys").join(sync)
+    }
+
+    /// An unlocked folder key (docs/options.md §7), kept 0600 like the sign-in tokens.
+    pub fn key(&self, sync: &str) -> Option<FolderKey> {
+        let text = fs::read_to_string(self.key_path(sync)).ok()?;
+        let bytes: Vec<u8> = (0..text.trim().len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(text.trim().get(i..i + 2)?, 16).ok())
+            .collect::<Option<_>>()?;
+        Some(FolderKey::from_bytes(bytes.try_into().ok()?))
+    }
+
+    pub fn has_key(&self, sync: &str) -> bool {
+        self.key_path(sync).exists()
+    }
+
+    pub fn save_key(&self, sync: &str, key: &FolderKey) -> std::io::Result<()> {
+        let dir = self.dir.join("keys");
+        fs::create_dir_all(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        write_atomic(
+            &self.key_path(sync),
+            carry_core::hash::hex(key.bytes()).as_bytes(),
+            true,
+        )
+    }
+
+    pub fn delete_key(&self, sync: &str) {
+        let _ = fs::remove_file(self.key_path(sync));
     }
 
     pub fn drive(&self) -> Option<DriveAccount> {

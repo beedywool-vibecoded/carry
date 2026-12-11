@@ -8,7 +8,9 @@ export interface Preset {
     name: string;
     icon: IconName;
     note?: string;
-    kind?: 'ludusavi';
+    kind?: 'ludusavi' | 'files' | 'marker';
+    /** The Add dialog's section (format 2; format 1 presets are games) */
+    group?: 'files' | 'notes' | 'games';
     pickHint: string;
     moveHint: string;
 }
@@ -19,3 +21,6 @@ export const presetOf = (id: string): Preset | undefined => PRESETS.find((p) => 
 
 /** The icon of a sync: its preset's, or a folder */
 export const iconOf = (preset: string): IconName => presetOf(preset)?.icon ?? 'folder';
+
+export type Group = 'files' | 'notes' | 'games';
+export const groupOf = (p: Preset): Group => p.group ?? 'games';

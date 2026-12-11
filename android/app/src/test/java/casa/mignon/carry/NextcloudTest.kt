@@ -159,6 +159,23 @@ class NextcloudTest {
     }
 
     @Test
+    fun versionIsADepthZeroPropfindForTheEtag() {
+        val xml = """<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+ <d:response><d:href>$root/syncs/k/state.json</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>42</d:getcontentlength><d:getetag>"abc123"</d:getetag></d:prop></d:propstat></d:response>
+</d:multistatus>"""
+        server.enqueue(MockResponse().setResponseCode(207).setBody(xml))
+        assertEquals("\"abc123\"", nc.version("syncs/k/state.json"))
+        val r = server.takeRequest()
+        assertEquals("PROPFIND", r.method)
+        assertEquals("0", r.getHeader("Depth"))
+        assertEquals("$root/syncs/k/state.json", r.path)
+        assertTrue(r.body.readUtf8().contains("getetag"))
+        enqueue(404)
+        assertNull(nc.version("syncs/gone/state.json"))
+    }
+
+    @Test
     fun errorsForPeople() {
         enqueue(401)
         assertCode(ErrorCode.AUTH, "Nextcloud refused the sign-in. Connect again.") { nc.readText("carry.json") }

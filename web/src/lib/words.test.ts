@@ -23,6 +23,12 @@ test('a sync says how it is doing', () => {
         files: 1,
         size: 1,
         devices: [],
+        mode: 'both',
+        keepDeleted: true,
+        skip: [],
+        encrypted: false,
+        locked: false,
+        waiting: '',
     };
     assert.equal(
         stateText(x, () => '5 min ago'),
@@ -44,4 +50,27 @@ test('folders read as places, not paths', () => {
     assert.equal(folderText('/home/deck/Emulation/saves'), '~ › Emulation › saves');
     assert.equal(folderText('/mnt/games'), 'mnt › games');
     assert.equal(folderText(null), '');
+});
+
+test('a waiting or locked sync says why', () => {
+    const base = { id: 'a', name: 'A', preset: '', folder: '/x', lastSync: 5, error: '', files: 1, size: 1 };
+    const more = { devices: [], mode: 'both', keepDeleted: true, skip: [], encrypted: true } as const;
+    const w: SyncInfo = {
+        ...base,
+        ...more,
+        skip: [],
+        devices: [],
+        state: 'waiting',
+        locked: false,
+        waiting: 'Waiting for the charger.',
+    };
+    assert.equal(
+        stateText(w, () => ''),
+        'Waiting for the charger'
+    );
+    const l: SyncInfo = { ...base, ...more, skip: [], devices: [], state: 'off', locked: true, waiting: '' };
+    assert.equal(
+        stateText(l, () => ''),
+        'Locked: needs its passphrase'
+    );
 });

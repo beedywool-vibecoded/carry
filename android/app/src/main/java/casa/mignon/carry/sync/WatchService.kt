@@ -1,8 +1,10 @@
 package casa.mignon.carry.sync
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,26 +15,60 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
+import casa.mignon.carry.core.Skip
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Executors
 
 /**
  * `change`: watches every sync's folder with FileObserver (one per folder inside: FileObserver isn't
- * recursive) and runs 10 s after the last change, once at start and every 6 hours. A foreground
- * service so Android keeps it; its notification is silent and minimised.
+ * recursive) and runs 10 s after the last change. Catch-ups (docs/sync.md) bring other devices'
+ * changes: at start, when the phone is unlocked, when the network comes back, and a light check
+ * every 5 minutes (only state.json's version is read). A foreground service so Android keeps it;
+ * its notification is silent and minimised. No wake lock: a check doze delays is caught by the
+ * unlock that ends it. Folders are walked on a thread of their own (a photo tree can hold thousands);
+ * past [MAX_DIRS] folders the rest isn't watched but a run every [PARTIAL_MS] still sees it.
  */
 class WatchService : Service() {
     private val handler = Handler(Looper.getMainLooper())
+    /** Only touched on [walker] */
     private val observers = ArrayList<FileObserver>()
+    private val walker = Executors.newSingleThreadExecutor()
+    /** The folders being watched, to watch again only when they change */
+    @Volatile private var watched: Set<String> = emptySet()
+    /** Some folders weren't watched (too many): runs on a timer cover them */
+    @Volatile private var partial = false
+    private var lastPartialRun = 0L
     /** A run was left for Wi-Fi ('wifiOnly' on mobile data) */
     @Volatile private var pending = false
     private var network: ConnectivityManager.NetworkCallback? = null
 
     private val runSoon = Runnable { run() }
-    private val periodic = object : Runnable {
+    private val check = object : Runnable {
         override fun run() {
-            this@WatchService.run()
-            handler.postDelayed(this, EVERY_MS)
+            Engine.lightCheck()
+            if (folders() != watched) watch()
+            val now = System.currentTimeMillis()
+            if (partial && now - lastPartialRun >= PARTIAL_MS) {
+                lastPartialRun = now
+                run()
+            }
+            handler.postDelayed(this, CHECK_MS)
+        }
+    }
+
+    /** ACTION_USER_PRESENT only reaches receivers registered at runtime */
+    private val unlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_USER_PRESENT -> Engine.catchUp()
+                // 'chargingOnly': what waited for the charger goes now
+                Intent.ACTION_POWER_CONNECTED -> if (Engine.local.settings.chargingOnly) {
+                    handler.removeCallbacks(runSoon)
+                    handler.postDelayed(runSoon, NETWORK_SETTLE_MS)
+                }
+            }
         }
     }
 
@@ -41,12 +77,30 @@ class WatchService : Service() {
     override fun onCreate() {
         super.onCreate()
         Engine.init(this)
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_POWER_CONNECTED) }
+        ContextCompat.registerReceiver(this, unlocked, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         val cm = getSystemService(ConnectivityManager::class.java)
         network = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+            private var lost = false
+
+            override fun onAvailable(n: Network) {
+                // The first call only says which network there is; a later one after a loss, or another
+                // network taking over (mobile data to Wi-Fi), is the network coming back
+                val back = lost || (current != null && current != n)
+                current = n
+                lost = false
+                if (back) handler.postDelayed({ Engine.catchUp() }, NETWORK_SETTLE_MS)
+            }
+
+            override fun onLost(n: Network) {
+                if (n == current) lost = true
+            }
+
             override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
                 if (pending && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
                     handler.removeCallbacks(runSoon)
-                    handler.postDelayed(runSoon, 5_000)
+                    handler.postDelayed(runSoon, NETWORK_SETTLE_MS)
                 }
             }
         }.also { runCatching { cm.registerDefaultNetworkCallback(it) } }
@@ -60,15 +114,18 @@ class WatchService : Service() {
             startForeground(Notifier.WATCH_ID, n)
         }
         watch()
-        // Once at start (a little later: boot is busy), then every 6 hours
-        handler.removeCallbacks(periodic)
-        handler.postDelayed(periodic, START_DELAY_MS)
+        // A catch-up at start (a little later: boot is busy), then the light check every 5 minutes
+        handler.removeCallbacks(check)
+        handler.postDelayed({ Engine.catchUp() }, START_DELAY_MS)
+        handler.postDelayed(check, CHECK_MS)
         return START_STICKY
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        unwatch()
+        walker.execute { unwatch() }
+        walker.shutdown()
+        runCatching { unregisterReceiver(unlocked) }
         network?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
         super.onDestroy()
     }
@@ -79,10 +136,12 @@ class WatchService : Service() {
             handler.post {
                 pending = !ran
                 // New folders may have come with the run
-                watch()
+                if (folders() != watched) watch()
             }
         }
     }
+
+    private fun folders(): Set<String> = Engine.local.syncs().values.mapNotNull { it.folder }.toSet()
 
     private fun changed(path: File, folderCreated: Boolean) {
         val at = Engine.selfWrites[path.absolutePath]
@@ -95,22 +154,43 @@ class WatchService : Service() {
     }
 
     private fun watch() {
+        val target = folders()
+        watched = target
+        // Off the main thread: walking a big tree takes seconds
+        if (!walker.isShutdown) walker.execute { walk(target) }
+    }
+
+    private fun walk(target: Set<String>) {
         unwatch()
-        val roots = Engine.local.syncs().values.mapNotNull { it.folder }.map { File(it) }
+        if (target != watched) return
+        val lib = Engine.local.library
+        val presets = Engine.presets
         var count = 0
-        for (root in roots) {
-            val top = runCatching { root.canonicalFile }.getOrNull() ?: continue
-            val stack = ArrayDeque(listOf(top))
-            while (stack.isNotEmpty() && count < MAX_DIRS) {
-                val dir = stack.removeLast()
+        var cut = false
+        for ((id, l) in Engine.local.syncs()) {
+            val root = l.folder ?: continue
+            val sync = lib?.sync(id)
+            val skip = Skip(presets.firstOrNull { it.id == sync?.preset }?.skip.orEmpty() + sync?.skip.orEmpty())
+            val top = runCatching { File(root).canonicalFile }.getOrNull() ?: continue
+            // Breadth first: past the cap, the shallow folders (where most changes are) are watched
+            val queue = ArrayDeque(listOf(top to ""))
+            while (queue.isNotEmpty()) {
+                if (count >= MAX_DIRS || target != watched) {
+                    cut = cut || count >= MAX_DIRS
+                    break
+                }
+                val (dir, rel) = queue.removeFirst()
                 observers += observer(dir).also { it.startWatching() }
                 count++
                 dir.listFiles()?.forEach { f ->
-                    if (f.isDirectory && !Files.isSymbolicLink(f.toPath())) stack.addLast(f)
+                    if (!f.isDirectory || Files.isSymbolicLink(f.toPath())) return@forEach
+                    val r = if (rel.isEmpty()) f.name else "$rel/${f.name}"
+                    if (!skip.skipsFolder(r)) queue.addLast(f to r)
                 }
             }
         }
-        if (count >= MAX_DIRS) Log.w("Carry", "Watching the first $MAX_DIRS folders only")
+        partial = cut
+        if (cut) Log.w("Carry", "Watching the first $MAX_DIRS folders; runs every ${PARTIAL_MS / 60000} min cover the rest")
     }
 
     private fun unwatch() {
@@ -140,9 +220,12 @@ class WatchService : Service() {
 
     companion object {
         private const val DEBOUNCE_MS = 10_000L
-        private const val EVERY_MS = 6 * 3600_000L
+        private const val CHECK_MS = 5 * 60_000L
+        private const val NETWORK_SETTLE_MS = 5_000L
         private const val START_DELAY_MS = 15_000L
-        private const val MAX_DIRS = 4000
+        /** Under Android's inotify watch limit (8192 on the oldest kernels), shared with other apps */
+        private const val MAX_DIRS = 6000
+        private const val PARTIAL_MS = 30 * 60_000L
         private const val MASK = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.MOVED_FROM or
             FileObserver.DELETE or FileObserver.CREATE
 

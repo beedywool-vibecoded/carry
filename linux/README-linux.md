@@ -19,6 +19,7 @@ follow are in [docs/sync.md](../docs/sync.md) and [docs/bridge.md](../docs/bridg
 | `packaging/carryd-deb.service`| The same unit for the .deb (`/usr/bin/carryd`)                                                  |
 | `carry-tray.desktop`          | Autostart entry: `carry --tray` at login                                                        |
 | `install.sh`                  | Per-user install (works on Steam Deck: everything under `$HOME`)                                |
+| `packaging/steam_shortcut.py` | Adds or removes "Carry" in Steam's `shortcuts.vdf` (binary VDF, standard library only); tests in `test_steam_shortcut.py` |
 
 ## How the pieces talk
 
@@ -44,8 +45,66 @@ follow are in [docs/sync.md](../docs/sync.md) and [docs/bridge.md](../docs/bridg
   `nextcloud.json` (mode 0600; no keyring, Steam Deck's Game Mode has none). Ludusavi's index is in
   `~/.cache/carry/`.
 - Runs: one at a time. `change`: inotify watches (via `notify`), a run 10 s after the last change
-  (60 s at most after the first), plus at start and every 6 h. `schedule`: a timer. `manual`:
-  nothing. The scheduler thread sleeps on a channel until the next deadline: no polling.
+  (60 s at most after the first), plus catch-ups (docs/sync.md): at start, when the UI calls
+  `opened` (start and window focus), when the machine wakes from sleep (logind's
+  `PrepareForSleep(false)`), when NetworkManager says the network is back (`StateChanged` to 70,
+  connected); and a light check every 5 minutes that reads only each sync's state.json version
+  (Drive `version`, Nextcloud depth-0 PROPFIND ETag) and runs only the syncs another device
+  changed. A catch-up runs at most once a minute, never during a run, and once more after 10 s if
+  it found no network (the network wakes up after the machine). `schedule`: a timer, and a
+  catch-up on `opened`. `manual`: nothing. The scheduler thread sleeps on a channel until the next
+  deadline: no polling.
+- D-Bus through libdbus (the `dbus` crate, blocking): one thread blocked on the system bus for the
+  sleep and network signals (none if there's no system bus or no NetworkManager: the 5-minute
+  check still catches up), and one short session-bus connection per desktop notification.
+- Notifications (background runs only, like Android): "Carry couldn't sync" with the error's text
+  when a run fails for another reason than no network, replaced by the next one and closed after a
+  run that works; "Carry kept both copies" when this device's copy lost a conflict; with
+  `notifyNew`, a low-urgency "New files" ("Saves: 3 new files from Steam Deck."). No notification
+  server (Game Mode): nothing, silently.
+- A run that wrote state.json reads its version once afterwards (one cheap request), so the next
+  light check doesn't take this device's own write for another's. NetworkManager's
+  `PrimaryConnection` changing (another network, not only coming back) is a catch-up too.
+
+## 0.2 (docs/options.md)
+
+- **Send only / keep deleted** (per device, `carryd.json`): `merge::direct()` after `plan()`;
+  dropped actions keep their base. **Skip** patterns are shared (`carry.json syncs[].skip`, a
+  conditional write) and added to the preset's; paths they skip are filtered out of the base, the
+  scan and the storage's list, so the storage's copies are left alone.
+- **Device settings**: `chargingOnly` (a `/sys/class/power_supply` Mains/USB online, or no battery
+  at all), `pauseWhilePlaying` (the preset's `apps.linux` against `/proc/*/comm` and the `exe`'s
+  name), checked when an automatic run is due; a held sync shows `waiting` and the scheduler looks
+  again every minute (charger) or 30 s (apps) only while one waits, then runs it right away. Sync
+  now and setup runs never wait. `speedLimit`: one token bucket (1 s burst) for every upload and
+  download (`carry_core::throttle`).
+- **Activity**: each run that changed something (downloads included) adds an entry at the front of
+  state.json's `activity` (50 kept); `activity({id})` names the devices.
+- **Presets format 2** (format 1 still reads): `group`, `apps`, kinds `files` and `marker`
+  (folders holding the marker under `roots`, 3 levels deep, hidden folders not entered, 4000
+  folders at most; the first is `folder`, the rest `others`), and `$XDG_DOCUMENTS_DIR`,
+  `$XDG_PICTURES_DIR`, `$XDG_DOWNLOAD_DIR`, `$XDG_MUSIC_DIR` from `~/.config/user-dirs.dirs`.
+- **Encryption** (`carry_core::crypto`, RustCrypto `aes-gcm`, `pbkdf2`, `hmac`; checked against
+  `spec/fixtures/crypto.json`): `carry_core::layout` hides names and seals files and state.json on
+  the way; uploads are sealed into a `.carry-*.tmp` beside the file (64 KiB chunks, never a whole
+  file in memory), downloads open as they stream. Unlocked keys live in
+  `~/.local/share/carry/keys/<syncId>` (0600). PBKDF2 (600 000 rounds, about 0.3 s in release)
+  runs on the request's own thread, never under a lock or on the scheduler. `setEncryption` first
+  runs the old sync, then fills a new one from this folder (progress "Encrypting" / "Decrypting"),
+  swaps it into carry.json with `replaces`, and deletes the old one with its versions; other
+  devices move their folder to the new id at their next run.
+- **Browse**: `listFiles` (a version's files: sizes from listing its folder, `modified` = the
+  version's time) and `saveFile` to `$XDG_DOWNLOAD_DIR/Carry/<sync name>/<path>` (replaced if
+  there).
+- **A run cut off** between its uploads and its state.json write: every upload carries a mark
+  (Nextcloud `OC-Checksum: SHA256:<hash>`, kept through MOVE; Drive `appProperties.carryMark`;
+  for an encrypted sync a keyed mark, not the plain hash). The first run after a failure or a
+  start, and every retry inside a run, checks the mark before replacing a file: already there, it
+  is neither sent again nor turned into a version of itself.
+- **Game Mode**: install.sh adds Carry to every Steam user's `shortcuts.vdf` (launch option
+  `--window`) when Steam isn't running, else says how to add it. `carry --window`: no tray, the
+  window full screen, the app quits when it closes (and skips the single-instance hand-off, so
+  Steam follows the right process).
 - Environment for tests and two instances on one machine: `CARRY_DATA_DIR`, `CARRY_CACHE_DIR`,
   `CARRY_SOCKET`; `CARRY_ALLOW_LOCAL=1` allows `http://localhost` Nextcloud.
 
@@ -76,6 +135,7 @@ docker run -d --name carry-nc-test -p 8088:80 -e SQLITE_DATABASE=nc \
   -e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD=carrytest123 nextcloud
 CARRY_NC_E2E=http://localhost:8088 cargo test -p carry-storage --test nextcloud_e2e
 docker rm -f carry-nc-test
+python3 -m unittest discover -s packaging   # the shortcuts.vdf writer
 ```
 
 ## Google Drive: the Google Cloud setup
@@ -107,8 +167,9 @@ It puts carryd in `~/.local/bin`, enables `carryd.service` (a `default.target` u
 also runs in Game Mode), puts the AppImage at `~/.local/bin/carry`, the tray icon in autostart, and
 Carry in the app menu. Nothing outside `$HOME`, nothing that a SteamOS update removes.
 `sh install.sh --uninstall` removes it (settings stay in `~/.local/share/carry`). In Game Mode
-there's no tray (gamescope); carryd syncs anyway. To use the UI in Game Mode, add
-`~/.local/bin/carry` as a non-Steam game.
+there's no tray (gamescope); carryd syncs anyway. The script also adds Carry to Steam's library
+(a non-Steam game started with `--window`) when Steam isn't running; if it is, it says how to add
+it by hand. Ship `packaging/steam_shortcut.py` next to install.sh for that.
 
 On other distributions: the same script, or the .deb (then `systemctl --user enable --now carryd`
 once per user).
@@ -119,7 +180,8 @@ On the dev PC (CachyOS, KDE Wayland, the app under XWayland), release builds:
 
 | Process                                  | RSS      | Notes                                       |
 | ---------------------------------------- | -------- | ------------------------------------------- |
-| carryd idle, after runs and a search     | 6.3–7.4 MB | 3 threads (4 with the app connected), 0 CPU ticks in 30 s |
+| carryd idle, after runs and a search     | 6.3–7.4 MB | 4 threads (main, scheduler, inotify, D-Bus), 0 CPU ticks in 30 s |
+| carryd 0.2 idle, fresh start + catch-up  | 6.7 MB   | 3.5 MB binary; 7.9 MB after encrypting and decrypting a 12-file sync, 0 ticks in 30 s |
 | carry, tray only                         | 59 MB    | PSS 28.5 MB: mostly GTK / WebKit libraries   |
 | carry with the window open               | ~500 MB  | app 174 MB + WebKitWebProcess 261 MB + network 69 MB |
 | carry after the window closed            | 59 MB    | PSS 28.5 MB, no WebKit process, 0 CPU ticks in 30 s |
@@ -131,7 +193,10 @@ On the dev PC (CachyOS, KDE Wayland, the app under XWayland), release builds:
 - Nextcloud's Login Flow v2 is tested against a mock end to end, and against the real Docker
   Nextcloud up to the login page (no browser here to approve it).
 - `wifiOnly` is kept and returned but ignored (docs/sync.md: Android only).
-- No desktop notifications.
+- carryd links `libdbus-1.so.3` (on every desktop and SteamOS). Without NetworkManager (systemd-networkd,
+  connman) there's no "network is back" trigger: the 5-minute check covers it.
+- Sleep and network triggers were checked with signals sent by hand (`dbus-send --system`), not a
+  real suspend.
 - Two devices that create `state.json` of a new sync on Drive at the same moment: Drive allows
   duplicate names; the older file wins and the newer writer retries (checked after each create).
 - The AppImage bundles WebKit (about 110 MB); the .deb uses the system's.

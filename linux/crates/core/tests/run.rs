@@ -1,7 +1,9 @@
 //! Runs against the in-memory storage: two devices, uploads, downloads, conflicts, deletes,
 //! versions, restore, pruning, moving storage and the state.json rev retry.
 
+use carry_core::crypto::FolderKey;
 use carry_core::glob::Skip;
+use carry_core::merge::Mode;
 use carry_core::model::{Files, Reason, State, StorageKind, state_path};
 use carry_core::moving::move_library;
 use carry_core::restore::{Restore, restore};
@@ -19,6 +21,11 @@ struct Device {
     dir: tempfile::TempDir,
     base: Files,
     keep: u32,
+    mode: Mode,
+    keep_deleted: bool,
+    key: Option<FolderKey>,
+    skip: Vec<String>,
+    recheck: bool,
 }
 
 fn now() -> i64 {
@@ -32,6 +39,11 @@ impl Device {
             dir: tempfile::tempdir().unwrap(),
             base: Files::new(),
             keep: 10,
+            mode: Mode::Both,
+            keep_deleted: true,
+            key: None,
+            skip: Vec::new(),
+            recheck: false,
         }
     }
     fn path(&self, p: &str) -> PathBuf {
@@ -54,21 +66,26 @@ impl Device {
         s: &dyn Storage,
         progress: &(dyn Fn(Option<Progress>) + Sync),
     ) -> Outcome {
-        let skip = Skip::new::<&str>(&[]);
-        let ctx = Ctx {
-            storage: s,
-            sync: SYNC,
-            folder: self.dir.path(),
-            device: self.id,
-            skip: &skip,
-            keep_versions: self.keep,
-            now: &now,
-            label: "Syncing",
-            progress,
-        };
-        let out = run(&ctx, &self.base).unwrap();
+        let out = self.try_sync(s, progress).unwrap();
         self.base = out.base.clone();
         out
+    }
+    fn try_sync(
+        &mut self,
+        s: &dyn Storage,
+        progress: &(dyn Fn(Option<Progress>) + Sync),
+    ) -> carry_core::Result<Outcome> {
+        let skip = Skip::new(&self.skip);
+        let mut ctx = Ctx::new(s, SYNC, self.dir.path(), self.id, &skip);
+        ctx.keep_versions = self.keep;
+        ctx.now = &now;
+        ctx.label = "Syncing";
+        ctx.progress = progress;
+        ctx.mode = self.mode;
+        ctx.keep_deleted = self.keep_deleted;
+        ctx.key = self.key.as_ref();
+        ctx.recheck = self.recheck;
+        run(&ctx, &self.base)
     }
     fn sync(&mut self, s: &dyn Storage) -> Outcome {
         self.sync_with(s, &|_| {})
@@ -112,7 +129,19 @@ fn upload_then_download_on_another_device() {
         T1,
         "the time is the sender's"
     );
-    assert_eq!(state(&s).rev, 1, "a download writes nothing to the storage");
+    // a download only adds its activity entry (docs/options.md §5)
+    let st = state(&s);
+    assert_eq!(st.rev, 2);
+    assert_eq!(
+        (
+            st.activity[0].device.as_str(),
+            st.activity[0].down,
+            st.activity[0].up
+        ),
+        ("devb", 1, 0)
+    );
+    assert_eq!(st.activity[1].up, 1);
+    assert_eq!(st.activity[0].paths, vec!["SNES/Chrono Trigger.srm"]);
     // no temporary file left behind
     let names: Vec<_> = fs::read_dir(b.path("SNES")).unwrap().collect();
     assert_eq!(names.len(), 1);
@@ -183,6 +212,7 @@ fn conflict_keeps_the_loser_as_a_version() {
     let v = st.versions.last().unwrap();
     assert_eq!(v.reason, Reason::Conflict);
     assert_eq!(v.by, "deva");
+    assert_eq!(out.conflicts, 1);
     assert_eq!(
         s.read(&format!("syncs/{SYNC}/versions/{}/dir/a.srm", v.id))
             .unwrap(),
@@ -253,6 +283,7 @@ fn restore_brings_a_version_back() {
         keep_versions: 10,
         now: &now,
         progress: &|p| progress.lock().unwrap().push(p),
+        key: None,
     })
     .unwrap();
     assert_eq!(st.files["a.srm"].hash, carry_core::hash::bytes(b"good"));
@@ -324,17 +355,10 @@ fn a_concurrent_state_write_starts_the_run_again() {
     *s.before_put.lock().unwrap() = Some(Box::new(move |st: &MemStorage, path: &str| {
         if path.ends_with("state.json") && !std::mem::replace(&mut *fired.lock().unwrap(), true) {
             let skip = Skip::new::<&str>(&[]);
-            let ctx = Ctx {
-                storage: st,
-                sync: SYNC,
-                folder: &b_dir,
-                device: "devb",
-                skip: &skip,
-                keep_versions: 10,
-                now: &now,
-                label: "",
-                progress: &|_| {},
-            };
+            let mut ctx = Ctx::new(st, SYNC, &b_dir, "devb", &skip);
+            ctx.keep_versions = 10;
+            ctx.now = &now;
+            ctx.label = "";
             let mut base = b_base.lock().unwrap();
             *base = run(&ctx, &base).unwrap().base;
         }
@@ -343,7 +367,7 @@ fn a_concurrent_state_write_starts_the_run_again() {
     a.sync(&s);
     *s.before_put.lock().unwrap() = None;
     let st = state(&s);
-    assert_eq!(st.rev, 3, "b's write, then a's");
+    assert_eq!(st.rev, 4, "b's download, b's write, then a's");
     assert_eq!(st.files["a.srm"].hash, carry_core::hash::bytes(b"a2"));
     assert!(st.files.contains_key("b.srm"));
     assert_eq!(
@@ -376,17 +400,10 @@ fn a_storage_that_always_changes_gives_up() {
     }));
     a.write("a.srm", b"a", T1);
     let skip = Skip::new::<&str>(&[]);
-    let ctx = Ctx {
-        storage: &s,
-        sync: SYNC,
-        folder: a.dir.path(),
-        device: "deva",
-        skip: &skip,
-        keep_versions: 10,
-        now: &now,
-        label: "",
-        progress: &|_| {},
-    };
+    let mut ctx = Ctx::new(&s, SYNC, a.dir.path(), "deva", &skip);
+    ctx.keep_versions = 10;
+    ctx.now = &now;
+    ctx.label = "";
     let e = run(&ctx, &a.base).unwrap_err();
     assert_eq!(e.code, Code::Busy);
     a.base.clear();
@@ -401,17 +418,10 @@ fn a_mismatched_file_is_never_written() {
     a.sync(&s);
     s.set(&format!("syncs/{SYNC}/files/a.srm"), b"tampered");
     let skip = Skip::new::<&str>(&[]);
-    let ctx = Ctx {
-        storage: &s,
-        sync: SYNC,
-        folder: b.dir.path(),
-        device: "devb",
-        skip: &skip,
-        keep_versions: 10,
-        now: &now,
-        label: "",
-        progress: &|_| {},
-    };
+    let mut ctx = Ctx::new(&s, SYNC, b.dir.path(), "devb", &skip);
+    ctx.keep_versions = 10;
+    ctx.now = &now;
+    ctx.label = "";
     let e = run(&ctx, &Files::new()).unwrap_err();
     assert_eq!(e.code, Code::Io);
     assert!(b.read("a.srm").is_none());
@@ -489,17 +499,341 @@ fn a_missing_folder_is_an_error_not_a_mass_delete() {
     a.sync(&s);
     let skip = Skip::new::<&str>(&[]);
     let gone = a.dir.path().join("nope");
-    let ctx = Ctx {
-        storage: &s,
-        sync: SYNC,
-        folder: Path::new(&gone),
-        device: "deva",
-        skip: &skip,
-        keep_versions: 10,
-        now: &now,
-        label: "",
-        progress: &|_| {},
-    };
+    let mut ctx = Ctx::new(&s, SYNC, Path::new(&gone), "deva", &skip);
+    ctx.keep_versions = 10;
+    ctx.now = &now;
+    ctx.label = "";
     assert_eq!(run(&ctx, &a.base).unwrap_err().code, Code::Access);
     assert!(!state(&s).files["a.srm"].deleted);
+}
+
+#[test]
+fn the_light_check_sees_only_other_devices_writes() {
+    let s = MemStorage::new(StorageKind::Nextcloud);
+    let mut a = Device::new("deva");
+    let mut b = Device::new("devb");
+    a.write("a.srm", b"1", T1);
+    // a run that wrote reads the new version once: its own write isn't news
+    let seen = a.sync(&s).seen.unwrap();
+    assert_eq!(
+        s.version(&state_path(SYNC)).unwrap().as_deref(),
+        Some(seen.as_str())
+    );
+    assert_eq!(a.sync(&s).seen.as_deref(), Some(seen.as_str()));
+    // b brings the file in: its activity entry is a write, so a's version is stale
+    b.sync(&s);
+    let after_b = s.version(&state_path(SYNC)).unwrap().unwrap();
+    assert_ne!(after_b, seen);
+    // a run with nothing to do writes nothing
+    b.sync(&s);
+    assert_eq!(s.version(&state_path(SYNC)).unwrap().unwrap(), after_b);
+    assert_eq!(s.version("syncs/none/state.json").unwrap(), None);
+}
+
+fn files_of(s: &MemStorage) -> Vec<String> {
+    let prefix = format!("syncs/{SYNC}/files/");
+    s.paths()
+        .into_iter()
+        .filter_map(|p| p.strip_prefix(&prefix).map(String::from))
+        .collect()
+}
+
+#[test]
+fn send_only_uploads_and_never_changes_the_folder() {
+    let s = MemStorage::new(StorageKind::Nextcloud);
+    let mut a = Device::new("deva");
+    let mut b = Device::new("devb");
+    a.write("both.txt", b"a0", T1);
+    a.write("gone.jpg", b"photo", T1);
+    a.sync(&s);
+    b.sync(&s);
+    a.mode = Mode::Send;
+
+    // b changes both.txt later than a, and adds a file; a deletes a photo and edits both.txt
+    b.write("both.txt", b"b1", T1 + 20_000);
+    b.write("theirs.txt", b"t", T1);
+    b.sync(&s);
+    a.write("both.txt", b"a1", T1 + 10_000);
+    fs::remove_file(a.path("gone.jpg")).unwrap();
+    a.write("new.jpg", b"n", T1);
+    let out = a.sync(&s);
+    assert_eq!((out.local_changes, out.remote_changes), (0, 2));
+    let st = state(&s);
+    // this device wins; the storage's copy becomes a version
+    assert_eq!(st.files["both.txt"].hash, carry_core::hash::bytes(b"a1"));
+    assert_eq!(st.versions.last().unwrap().reason, Reason::Replaced);
+    assert!(!st.files["gone.jpg"].deleted, "kept on the storage");
+    assert!(a.read("theirs.txt").is_none(), "nothing comes down");
+    assert!(files_of(&s).contains(&"gone.jpg".to_string()));
+
+    // stable: the dropped actions come back and are dropped again, nothing is written
+    let rev = st.rev;
+    let out = a.sync(&s);
+    assert_eq!((out.local_changes, out.remote_changes), (0, 0));
+    assert_eq!(state(&s).rev, rev);
+
+    // deletions follow when keepDeleted is off
+    a.keep_deleted = false;
+    a.sync(&s);
+    let st = state(&s);
+    assert!(st.files["gone.jpg"].deleted);
+    assert_eq!(st.versions.last().unwrap().reason, Reason::Removed);
+    assert!(a.read("theirs.txt").is_none());
+
+    // b (both ways) gets everything a sent
+    b.sync(&s);
+    assert_eq!(b.read("both.txt").unwrap(), b"a1");
+    assert_eq!(b.read("new.jpg").unwrap(), b"n");
+    assert!(b.read("gone.jpg").is_none());
+}
+
+#[test]
+fn a_new_skip_pattern_leaves_the_storage_alone() {
+    let s = MemStorage::new(StorageKind::Nextcloud);
+    let mut a = Device::new("deva");
+    let mut b = Device::new("devb");
+    a.write("save.srm", b"s", T1);
+    a.write("cache/x.bin", b"c", T1);
+    a.sync(&s);
+    a.skip = vec!["cache/".into()];
+    b.skip = vec!["cache/".into()];
+    a.write("cache/y.bin", b"new", T1);
+    a.write("Backups/old.zip", b"z", T1);
+    a.skip.push("Backups/*.zip".into());
+    let out = a.sync(&s);
+    assert_eq!(out.remote_changes, 0, "skipped files aren't sent");
+    let st = state(&s);
+    assert!(
+        !st.files["cache/x.bin"].deleted,
+        "not deleted, only no longer synced"
+    );
+    assert!(!st.files.contains_key("cache/y.bin"));
+    assert!(!st.files.contains_key("Backups/old.zip"));
+    b.sync(&s);
+    assert_eq!(b.read("save.srm").unwrap(), b"s");
+    assert!(b.read("cache/x.bin").is_none(), "b skips it too");
+    // removing the file here while skipped changes nothing on the storage
+    fs::remove_file(a.path("cache/x.bin")).unwrap();
+    a.sync(&s);
+    assert!(!state(&s).files["cache/x.bin"].deleted);
+}
+
+#[test]
+fn activity_counts_each_run_newest_first() {
+    let s = MemStorage::new(StorageKind::Nextcloud);
+    let mut a = Device::new("deva");
+    let mut b = Device::new("devb");
+    for i in 0..12 {
+        a.write(&format!("f{i:02}.srm"), b"x", T1);
+    }
+    a.sync(&s);
+    let st = state(&s);
+    assert_eq!(st.activity.len(), 1);
+    let e = &st.activity[0];
+    assert_eq!((e.up, e.down, e.removed, e.conflicts), (12, 0, 0, 0));
+    assert_eq!(e.paths.len(), 10);
+    assert_eq!(e.paths[0], "f00.srm");
+    assert!(e.paths.windows(2).all(|w| w[0] < w[1]));
+    b.sync(&s);
+    fs::remove_file(b.path("f00.srm")).unwrap();
+    b.write("f01.srm", b"newer", T1 + 5000);
+    b.sync(&s);
+    let e = &state(&s).activity[0];
+    assert_eq!(
+        (e.device.as_str(), e.up, e.removed, e.paths.clone()),
+        ("devb", 1, 1, vec!["f00.srm".to_string(), "f01.srm".into()])
+    );
+    // a conflict counts on the device that kept its copy as a version
+    a.write("f02.srm", b"a-old", T1 + 1000);
+    b.write("f02.srm", b"b-new", T1 + 9000);
+    b.sync(&s);
+    a.sync(&s);
+    let e = &state(&s).activity[0];
+    // f00 removed here, f01 and f02 brought in (f02 after keeping a's copy)
+    assert_eq!(
+        (e.device.as_str(), e.conflicts, e.down, e.removed),
+        ("deva", 1, 2, 1)
+    );
+    // never more than 50
+    for i in 0..60 {
+        a.write("f05.srm", format!("{i}").as_bytes(), T1 + 10_000 + i);
+        a.sync(&s);
+    }
+    assert_eq!(state(&s).activity.len(), 50);
+}
+
+#[test]
+fn an_encrypted_sync_hides_names_and_content() {
+    let s = MemStorage::new(StorageKind::Drive);
+    let key = FolderKey::generate();
+    let mut a = Device::new("deva");
+    let mut b = Device::new("devb");
+    a.key = Some(key.clone());
+    b.key = Some(FolderKey::from_bytes(*key.bytes()));
+    let big: Vec<u8> = (0..70_000u32).map(|i| (i % 253) as u8).collect();
+    a.write("Pokemon Emerald.srm", b"secret save", T1);
+    a.write("deep/big.bin", &big, T1);
+    a.sync(&s);
+    let files = files_of(&s);
+    assert_eq!(files.len(), 2);
+    assert!(files.contains(&key.stored_name("Pokemon Emerald.srm")));
+    for p in s.paths() {
+        let data = s.read(&p).unwrap();
+        if p != "carry.json" {
+            assert_eq!(&data[..4], b"CRY1", "{p} is sealed");
+        }
+        assert!(!p.contains("Pokemon"));
+        assert!(!data.windows(6).any(|w| w == b"secret"));
+    }
+    // hashes and sizes in state.json are the plain file's
+    let (st, _) = carry_core::layout::Layout {
+        sync: SYNC,
+        key: Some(&key),
+    }
+    .read_state(&s)
+    .unwrap()
+    .unwrap();
+    assert_eq!(st.files["deep/big.bin"].size, 70_000);
+    assert_eq!(st.files["deep/big.bin"].hash, carry_core::hash::bytes(&big));
+    assert!(
+        get_json::<State>(&s, &state_path(SYNC)).is_err(),
+        "not readable plain"
+    );
+
+    b.sync(&s);
+    assert_eq!(b.read("deep/big.bin").unwrap(), big);
+    // a conflict copy and a version: sealed under the same hidden name
+    a.write("Pokemon Emerald.srm", b"a's", T1 + 1000);
+    b.write("Pokemon Emerald.srm", b"b's, newer", T1 + 9000);
+    b.sync(&s);
+    a.sync(&s);
+    assert_eq!(a.read("Pokemon Emerald.srm").unwrap(), b"b's, newer");
+    let st = carry_core::layout::Layout {
+        sync: SYNC,
+        key: Some(&key),
+    }
+    .read_state(&s)
+    .unwrap()
+    .unwrap()
+    .0;
+    let v = st.versions.last().unwrap();
+    assert_eq!(v.reason, Reason::Conflict);
+    let vp = format!(
+        "syncs/{SYNC}/versions/{}/{}",
+        v.id,
+        key.stored_name("Pokemon Emerald.srm")
+    );
+    assert_eq!(key.open(&s.read(&vp).unwrap()).unwrap(), b"a's");
+    // restore it, encrypted
+    restore(&Restore {
+        storage: &s,
+        sync: SYNC,
+        version: &v.id,
+        device: "deva",
+        keep_versions: 10,
+        now: &now,
+        progress: &|_| {},
+        key: Some(&key),
+    })
+    .unwrap();
+    b.sync(&s);
+    assert_eq!(b.read("Pokemon Emerald.srm").unwrap(), b"a's");
+    // the wrong key never writes a file
+    let mut c = Device::new("devc");
+    c.key = Some(FolderKey::generate());
+    let skip = Skip::new::<&str>(&[]);
+    let mut ctx = Ctx::new(&s, SYNC, c.dir.path(), "devc", &skip);
+    ctx.key = c.key.as_ref();
+    assert_eq!(run(&ctx, &c.base).unwrap_err().code, Code::Io);
+    assert_eq!(fs::read_dir(c.dir.path()).unwrap().count(), 0);
+}
+
+/// Fails state.json writes while `fail` is set, like a network gone between the uploads and the
+/// state.json write.
+struct CutOff<'a> {
+    inner: &'a MemStorage,
+    fail: Mutex<bool>,
+}
+
+impl Storage for CutOff<'_> {
+    fn kind(&self) -> StorageKind {
+        self.inner.kind()
+    }
+    fn get(&self, p: &str) -> carry_core::Result<Option<(Vec<u8>, String)>> {
+        self.inner.get(p)
+    }
+    fn version(&self, p: &str) -> carry_core::Result<Option<String>> {
+        self.inner.version(p)
+    }
+    fn put_if(&self, p: &str, d: &[u8], e: Option<&str>) -> carry_core::Result<bool> {
+        if *self.fail.lock().unwrap() {
+            return Err(carry_core::Error::new(Code::Offline, "gone"));
+        }
+        self.inner.put_if(p, d, e)
+    }
+    fn upload(&self, p: &str, src: &Path, mark: Option<&str>) -> carry_core::Result<()> {
+        self.inner.upload(p, src, mark)
+    }
+    fn mark(&self, p: &str) -> carry_core::Result<Option<String>> {
+        self.inner.mark(p)
+    }
+    fn download(&self, p: &str, w: &mut dyn std::io::Write) -> carry_core::Result<bool> {
+        self.inner.download(p, w)
+    }
+    fn rename(&self, a: &str, b: &str) -> carry_core::Result<bool> {
+        self.inner.rename(a, b)
+    }
+    fn copy(&self, a: &str, b: &str) -> carry_core::Result<bool> {
+        self.inner.copy(a, b)
+    }
+    fn delete(&self, p: &str) -> carry_core::Result<()> {
+        self.inner.delete(p)
+    }
+    fn list(&self, d: &str) -> carry_core::Result<Vec<(String, u64)>> {
+        self.inner.list(d)
+    }
+}
+
+#[test]
+fn a_run_cut_off_after_its_uploads_doesnt_send_them_again() {
+    for encrypted in [false, true] {
+        let mem = MemStorage::new(StorageKind::Nextcloud);
+        let s = CutOff {
+            inner: &mem,
+            fail: Mutex::new(false),
+        };
+        let mut a = Device::new("deva");
+        a.key = encrypted.then(FolderKey::generate);
+        a.write("a.srm", b"v1", T1);
+        a.sync(&s);
+        a.write("a.srm", b"v2", T1 + 5000);
+        *s.fail.lock().unwrap() = true;
+        assert_eq!(a.try_sync(&s, &|_| {}).unwrap_err().code, Code::Offline);
+        *s.fail.lock().unwrap() = false;
+        let uploads = *mem.uploads.lock().unwrap();
+        // the daemon says the last run failed: the run checks what's there first
+        a.recheck = true;
+        let out = a.sync(&s);
+        assert_eq!(out.remote_changes, 1);
+        assert_eq!(*mem.uploads.lock().unwrap(), uploads, "not sent again");
+        let st = carry_core::layout::Layout {
+            sync: SYNC,
+            key: a.key.as_ref(),
+        }
+        .read_state(&mem)
+        .unwrap()
+        .unwrap()
+        .0;
+        assert_eq!(st.files["a.srm"].hash, carry_core::hash::bytes(b"v2"));
+        assert!(st.versions.is_empty(), "no version of v2 over itself");
+        // an ordinary edit after that still keeps the old content
+        a.write("a.srm", b"v3", T1 + 9000);
+        a.sync(&s);
+        assert_eq!(
+            *mem.uploads.lock().unwrap(),
+            uploads + 1,
+            "{}",
+            if encrypted { "encrypted" } else { "plain" }
+        );
+    }
 }

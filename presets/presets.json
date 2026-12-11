@@ -1,18 +1,160 @@
 {
     "//": [
-        "The games and emulators Carry knows (docs/sync.md, 'Presets'), read by the web UI, Android (copied into the APK's assets) and Linux (built into carryd).",
-        "paths.android / paths.linux: where the saves usually are, the first that exists wins. Placeholders: ~ (home), $SD (Android's shared storage, /storage/emulated/0), $XDG_CONFIG_HOME (default ~/.config), $XDG_DATA_HOME (default ~/.local/share).",
+        "The games, emulators, notes apps and usual folders Carry knows (docs/sync.md 'Presets', docs/options.md §6), read by the web UI, Android (copied into the APK's assets) and Linux (built into carryd). An id never changes: devices store it.",
+        "group: the Add dialog's section, 'files' (usual folders), 'notes' (notes apps) or 'games'.",
+        "paths.android / paths.linux: where the folder usually is, the first that exists wins. Placeholders: ~ (home), $SD (Android's shared storage, /storage/emulated/0), $XDG_CONFIG_HOME (default ~/.config), $XDG_DATA_HOME (default ~/.local/share), $XDG_DOCUMENTS_DIR, $XDG_PICTURES_DIR, $XDG_DOWNLOAD_DIR, $XDG_MUSIC_DIR (read from ~/.config/user-dirs.dirs; when missing there: ~/Documents, ~/Pictures, ~/Downloads, ~/Music).",
         "An Android path under $SD/Android/data/ can't be read by other apps on Android 11+: Carry shows `moveHint` there instead of syncing.",
-        "An empty list means the save folder can't be guessed on that platform: the person picks it (`pickHint` says where to look).",
-        "icon: a name from web/src/icons.ts. kind 'ludusavi' (Steam and PC games) is resolved through Ludusavi's manifest on Linux only.",
-        "skip: globs (on the path inside the folder) never synced, on top of the global ones in docs/sync.md."
+        "An empty list means the folder can't be guessed on that platform: the person picks it (`pickHint` says where to look).",
+        "kind: none for game saves; 'files' for a usual folder or a notes app's folder (plain paths, as above); 'marker' finds folders by what they contain: each folder under `roots` (per platform, same placeholders, depth 3 at most) that holds `marker` (a file or folder, a path like logseq/config.edn allowed) is found, the first is the detected folder, the others are offered too; 'ludusavi' (Steam and PC games) is resolved through Ludusavi's manifest on Linux only.",
+        "apps.android / apps.linux: the apps that write the folder, so a sync can wait while one is open (docs/options.md §4): Android package names; Linux process names, matched against /proc/*/comm (15 characters at most) and the basename of /proc/*/exe, Flatpak and AppImage included. Only game presets have them: a notes app or a folder stays open all day.",
+        "Obsidian skips .obsidian/workspace*.json (each device's open tabs and layout, rewritten all the time, would conflict) and .trash/ (Obsidian's own bin: a file deleted on one device already becomes a version on the storage). Logseq skips its per-device backups (logseq/bak/, logseq/version-files/) and bin (logseq/.recycle/).",
+        "icon: a name from web/src/icons.ts.",
+        "skip: patterns (docs/options.md §3) never synced, on top of the global ones in docs/sync.md."
     ],
-    "format": 1,
+    "format": 2,
     "presets": [
+        {
+            "id": "documents",
+            "name": "Documents",
+            "icon": "documents",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Documents"],
+                "linux": ["$XDG_DOCUMENTS_DIR"]
+            },
+            "pickHint": "The Documents folder.",
+            "moveHint": "",
+            "skip": ["~$*", ".~lock.*#"]
+        },
+        {
+            "id": "pictures",
+            "name": "Pictures",
+            "icon": "pictures",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Pictures"],
+                "linux": ["$XDG_PICTURES_DIR"]
+            },
+            "pickHint": "The Pictures folder.",
+            "moveHint": "",
+            "skip": [".thumbnails/", ".trashed-*", ".pending-*"]
+        },
+        {
+            "id": "camera",
+            "name": "Camera photos",
+            "icon": "camera",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/DCIM/Camera"],
+                "linux": ["$XDG_PICTURES_DIR/Camera"]
+            },
+            "pickHint": "DCIM/Camera on a phone; on a PC, a folder for the photos, such as Pictures/Camera.",
+            "moveHint": "",
+            "skip": [".thumbnails/", ".trashed-*", ".pending-*"]
+        },
+        {
+            "id": "screenshots",
+            "name": "Screenshots",
+            "icon": "screenshots",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Pictures/Screenshots", "$SD/DCIM/Screenshots"],
+                "linux": ["$XDG_PICTURES_DIR/Screenshots"]
+            },
+            "pickHint": "Pictures/Screenshots, or DCIM/Screenshots on some phones.",
+            "moveHint": "",
+            "skip": [".trashed-*", ".pending-*"]
+        },
+        {
+            "id": "downloads",
+            "name": "Downloads",
+            "icon": "downloads",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Download"],
+                "linux": ["$XDG_DOWNLOAD_DIR"]
+            },
+            "pickHint": "The Download folder.",
+            "moveHint": "",
+            "skip": ["*.crdownload", ".pending-*", ".trashed-*"]
+        },
+        {
+            "id": "music",
+            "name": "Music",
+            "icon": "music",
+            "group": "files",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Music"],
+                "linux": ["$XDG_MUSIC_DIR"]
+            },
+            "pickHint": "The Music folder.",
+            "moveHint": "",
+            "skip": [".thumbnails/", ".trashed-*", ".pending-*"]
+        },
+        {
+            "id": "obsidian",
+            "name": "Obsidian vault",
+            "icon": "vault",
+            "group": "notes",
+            "kind": "marker",
+            "note": "Each device keeps its own open tabs and its own trash.",
+            "marker": ".obsidian",
+            "roots": {
+                "android": ["$SD/Documents", "$SD/Obsidian", "$SD"],
+                "linux": ["$XDG_DOCUMENTS_DIR", "~/Obsidian", "~"]
+            },
+            "paths": {
+                "android": [],
+                "linux": []
+            },
+            "pickHint": "The vault's folder: the one with .obsidian inside.",
+            "moveHint": "",
+            "skip": [".obsidian/workspace*.json", ".trash/"]
+        },
+        {
+            "id": "logseq",
+            "name": "Logseq graph",
+            "icon": "graph",
+            "group": "notes",
+            "kind": "marker",
+            "marker": "logseq/config.edn",
+            "roots": {
+                "android": ["$SD/Documents", "$SD/logseq", "$SD"],
+                "linux": ["$XDG_DOCUMENTS_DIR", "~/logseq", "~"]
+            },
+            "paths": {
+                "android": [],
+                "linux": []
+            },
+            "pickHint": "The graph's folder: the one with logseq/config.edn inside.",
+            "moveHint": "",
+            "skip": ["logseq/bak/", "logseq/.recycle/", "logseq/version-files/"]
+        },
+        {
+            "id": "markor",
+            "name": "Markor notes",
+            "icon": "notes",
+            "group": "notes",
+            "kind": "files",
+            "paths": {
+                "android": ["$SD/Documents/markor"],
+                "linux": ["$XDG_DOCUMENTS_DIR/markor"]
+            },
+            "pickHint": "Markor → Settings → Notebook folder.",
+            "moveHint": "",
+            "skip": []
+        },
         {
             "id": "retroarch-saves",
             "name": "RetroArch saves",
             "icon": "game",
+            "group": "games",
             "paths": {
                 "android": ["$SD/RetroArch/saves", "$SD/Android/data/com.retroarch/files/saves"],
                 "linux": [
@@ -22,6 +164,10 @@
                     "~/.local/share/Steam/steamapps/common/RetroArch/saves"
                 ]
             },
+            "apps": {
+                "android": ["com.retroarch", "com.retroarch.aarch64"],
+                "linux": ["retroarch"]
+            },
             "pickHint": "RetroArch → Settings → Directory → Save Files.",
             "moveHint": "In RetroArch, set Settings → Directory → Save Files to a folder in RetroArch/.",
             "skip": []
@@ -30,6 +176,7 @@
             "id": "retroarch-states",
             "name": "RetroArch save states",
             "icon": "states",
+            "group": "games",
             "paths": {
                 "android": ["$SD/RetroArch/states", "$SD/Android/data/com.retroarch/files/states"],
                 "linux": [
@@ -39,6 +186,10 @@
                     "~/.local/share/Steam/steamapps/common/RetroArch/states"
                 ]
             },
+            "apps": {
+                "android": ["com.retroarch", "com.retroarch.aarch64"],
+                "linux": ["retroarch"]
+            },
             "pickHint": "RetroArch → Settings → Directory → Save States.",
             "moveHint": "In RetroArch, set Settings → Directory → Save States to a folder in RetroArch/.",
             "skip": []
@@ -47,6 +198,7 @@
             "id": "dolphin-gc",
             "name": "Dolphin (GameCube)",
             "icon": "disc",
+            "group": "games",
             "paths": {
                 "android": ["$SD/dolphin-emu/GC", "$SD/Android/data/org.dolphinemu.dolphinemu/files/GC"],
                 "linux": [
@@ -54,6 +206,10 @@
                     "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC",
                     "$XDG_DATA_HOME/dolphin-emu/GC"
                 ]
+            },
+            "apps": {
+                "android": ["org.dolphinemu.dolphinemu"],
+                "linux": ["dolphin-emu", "dolphin-emu-nog"]
             },
             "pickHint": "The GC folder inside Dolphin's user folder.",
             "moveHint": "In Dolphin, set Config → Paths → User Data to a folder outside Android/data.",
@@ -63,6 +219,7 @@
             "id": "dolphin-wii",
             "name": "Dolphin (Wii)",
             "icon": "disc",
+            "group": "games",
             "paths": {
                 "android": ["$SD/dolphin-emu/Wii/title", "$SD/Android/data/org.dolphinemu.dolphinemu/files/Wii/title"],
                 "linux": [
@@ -70,6 +227,10 @@
                     "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Wii/title",
                     "$XDG_DATA_HOME/dolphin-emu/Wii/title"
                 ]
+            },
+            "apps": {
+                "android": ["org.dolphinemu.dolphinemu"],
+                "linux": ["dolphin-emu", "dolphin-emu-nog"]
             },
             "pickHint": "Wii/title inside Dolphin's user folder.",
             "moveHint": "In Dolphin, set Config → Paths → User Data to a folder outside Android/data.",
@@ -79,6 +240,7 @@
             "id": "ppsspp",
             "name": "PPSSPP",
             "icon": "handheld",
+            "group": "games",
             "paths": {
                 "android": ["$SD/PSP/SAVEDATA", "$SD/Android/data/org.ppsspp.ppsspp/files/PSP/SAVEDATA"],
                 "linux": [
@@ -86,6 +248,10 @@
                     "~/.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SAVEDATA",
                     "$XDG_CONFIG_HOME/ppsspp/PSP/SAVEDATA"
                 ]
+            },
+            "apps": {
+                "android": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
+                "linux": ["PPSSPPSDL", "PPSSPPQt", "ppsspp"]
             },
             "pickHint": "PSP/SAVEDATA inside PPSSPP's memory stick folder.",
             "moveHint": "In PPSSPP, set Settings → System → Memory stick folder outside Android/data.",
@@ -95,6 +261,7 @@
             "id": "duckstation",
             "name": "DuckStation memory cards",
             "icon": "disc",
+            "group": "games",
             "paths": {
                 "android": [
                     "$SD/duckstation/memcards",
@@ -106,6 +273,10 @@
                     "$XDG_DATA_HOME/duckstation/memcards"
                 ]
             },
+            "apps": {
+                "android": ["com.github.stenzek.duckstation"],
+                "linux": ["duckstation-qt", "duckstation"]
+            },
             "pickHint": "The memcards folder inside DuckStation's data folder.",
             "moveHint": "In DuckStation, set its data folder outside Android/data.",
             "skip": []
@@ -114,6 +285,7 @@
             "id": "ps2-memcards",
             "name": "PS2 memory cards",
             "icon": "disc",
+            "group": "games",
             "note": "NetherSX2 and AetherSX2 on Android, PCSX2 on Linux.",
             "paths": {
                 "android": [
@@ -126,6 +298,10 @@
                     "$XDG_CONFIG_HOME/PCSX2/memcards"
                 ]
             },
+            "apps": {
+                "android": ["xyz.aethersx2.android", "xyz.nethersx2.android"],
+                "linux": ["pcsx2-qt", "pcsx2"]
+            },
             "pickHint": "The memcards folder of PCSX2 or NetherSX2.",
             "moveHint": "NetherSX2 keeps its cards in Android/data: copy them out with a file manager, or pick another folder.",
             "skip": []
@@ -134,9 +310,14 @@
             "id": "melonds",
             "name": "melonDS",
             "icon": "handheld",
+            "group": "games",
             "paths": {
                 "android": [],
                 "linux": ["~/Emulation/saves/melonds/saves"]
+            },
+            "apps": {
+                "android": ["me.magnum.melonds"],
+                "linux": ["melonDS"]
             },
             "pickHint": "melonDS saves next to the games, or in its Save files folder.",
             "moveHint": "",
@@ -146,6 +327,7 @@
             "id": "3ds",
             "name": "3DS (Azahar, Lime3DS, Citra)",
             "icon": "handheld",
+            "group": "games",
             "paths": {
                 "android": [
                     "$SD/azahar-emu/sdmc/Nintendo 3DS",
@@ -153,6 +335,7 @@
                     "$SD/citra-emu/sdmc/Nintendo 3DS"
                 ],
                 "linux": [
+                    "~/Emulation/saves/azahar/saves/Nintendo 3DS",
                     "~/Emulation/saves/citra/saves",
                     "~/.var/app/org.azahar_emu.Azahar/data/azahar-emu/sdmc/Nintendo 3DS",
                     "$XDG_DATA_HOME/azahar-emu/sdmc/Nintendo 3DS",
@@ -160,6 +343,10 @@
                     "$XDG_DATA_HOME/lime3ds-emu/sdmc/Nintendo 3DS",
                     "$XDG_DATA_HOME/citra-emu/sdmc/Nintendo 3DS"
                 ]
+            },
+            "apps": {
+                "android": ["org.azahar_emu.azahar", "io.github.lime3ds.android", "org.citra.citra_emu"],
+                "linux": ["azahar", "azahar-qt", "lime3ds", "lime3ds-gui", "citra-qt", "citra"]
             },
             "pickHint": "sdmc/Nintendo 3DS inside the emulator's user folder.",
             "moveHint": "",
@@ -169,6 +356,7 @@
             "id": "switch",
             "name": "Switch (Eden, Citron, Sudachi, yuzu)",
             "icon": "handheld",
+            "group": "games",
             "note": "Use the same user profile on every device.",
             "paths": {
                 "android": [
@@ -177,6 +365,8 @@
                     "$SD/Android/data/org.sudachi.sudachi_emu/files/nand/user/save"
                 ],
                 "linux": [
+                    "~/Emulation/saves/eden/saves",
+                    "~/Emulation/saves/citron/saves",
                     "~/Emulation/saves/yuzu/saves",
                     "$XDG_DATA_HOME/eden/nand/user/save",
                     "$XDG_DATA_HOME/citron/nand/user/save",
@@ -184,16 +374,222 @@
                     "$XDG_DATA_HOME/yuzu/nand/user/save"
                 ]
             },
+            "apps": {
+                "android": [
+                    "dev.eden.eden_emulator",
+                    "org.citron.citron_emu",
+                    "org.sudachi.sudachi_emu",
+                    "org.yuzu.yuzu_emu"
+                ],
+                "linux": ["eden", "citron", "sudachi", "yuzu"]
+            },
             "pickHint": "nand/user/save inside the emulator's user folder.",
             "moveHint": "These emulators keep saves in Android/data: pick a copy of the folder instead.",
+            "skip": []
+        },
+        {
+            "id": "ryujinx",
+            "name": "Switch (Ryujinx)",
+            "icon": "handheld",
+            "group": "games",
+            "note": "Ryujinx saves don't mix with Eden, Citron or yuzu saves.",
+            "paths": {
+                "android": [],
+                "linux": [
+                    "~/Emulation/saves/ryujinx/saves",
+                    "~/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx/bis/user/save",
+                    "$XDG_CONFIG_HOME/Ryujinx/bis/user/save"
+                ]
+            },
+            "apps": {
+                "android": [],
+                "linux": ["Ryujinx"]
+            },
+            "pickHint": "bis/user/save inside Ryujinx's folder.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "cemu",
+            "name": "Wii U (Cemu)",
+            "icon": "disc",
+            "group": "games",
+            "paths": {
+                "android": [],
+                "linux": [
+                    "~/Emulation/saves/Cemu/saves",
+                    "~/.var/app/info.cemu.Cemu/data/Cemu/mlc01/usr/save",
+                    "$XDG_DATA_HOME/Cemu/mlc01/usr/save"
+                ]
+            },
+            "apps": {
+                "android": [],
+                "linux": ["Cemu", "Cemu_relwithdeb", "Cemu.exe"]
+            },
+            "pickHint": "mlc01/usr/save inside Cemu's folder.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "rpcs3",
+            "name": "PS3 (RPCS3)",
+            "icon": "disc",
+            "group": "games",
+            "paths": {
+                "android": [],
+                "linux": [
+                    "~/Emulation/saves/rpcs3/saves",
+                    "~/.var/app/net.rpcs3.RPCS3/config/rpcs3/dev_hdd0/home/00000001/savedata",
+                    "$XDG_CONFIG_HOME/rpcs3/dev_hdd0/home/00000001/savedata"
+                ]
+            },
+            "apps": {
+                "android": ["net.rpcs3", "aenu.aps3e"],
+                "linux": ["rpcs3"]
+            },
+            "pickHint": "dev_hdd0/home/00000001/savedata inside the emulator's folder.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "vita3k",
+            "name": "PS Vita (Vita3K)",
+            "icon": "handheld",
+            "group": "games",
+            "paths": {
+                "android": ["$SD/Android/data/org.vita3k.emulator/files/vita/ux0/user/00/savedata"],
+                "linux": ["~/Emulation/saves/Vita3K/saves", "$XDG_DATA_HOME/Vita3K/Vita3K/ux0/user/00/savedata"]
+            },
+            "apps": {
+                "android": ["org.vita3k.emulator"],
+                "linux": ["Vita3K"]
+            },
+            "pickHint": "ux0/user/00/savedata inside Vita3K's folder.",
+            "moveHint": "Vita3K keeps its saves in Android/data: copy them out with a file manager, or pick another folder.",
+            "skip": []
+        },
+        {
+            "id": "xemu",
+            "name": "Xbox (xemu)",
+            "icon": "disc",
+            "group": "games",
+            "note": "The saves live in one big hard disk file: it syncs whole, after xemu closes.",
+            "paths": {
+                "android": [],
+                "linux": [
+                    "~/Emulation/saves/xemu/saves",
+                    "~/.var/app/app.xemu.xemu/data/xemu/xemu",
+                    "$XDG_DATA_HOME/xemu/xemu"
+                ]
+            },
+            "apps": {
+                "android": [],
+                "linux": ["xemu"]
+            },
+            "pickHint": "The folder with xbox_hdd.qcow2 in it.",
+            "moveHint": "",
+            "skip": ["xemu.toml", "*.log"]
+        },
+        {
+            "id": "flycast",
+            "name": "Dreamcast (Flycast)",
+            "icon": "disc",
+            "group": "games",
+            "paths": {
+                "android": ["$SD/Flycast/data", "$SD/Android/data/com.flycast.emulator/files/data"],
+                "linux": [
+                    "~/Emulation/saves/flycast/saves",
+                    "~/.var/app/org.flycast.Flycast/data/flycast",
+                    "$XDG_DATA_HOME/flycast"
+                ]
+            },
+            "apps": {
+                "android": ["com.flycast.emulator"],
+                "linux": ["flycast"]
+            },
+            "pickHint": "The data folder inside Flycast's home folder.",
+            "moveHint": "In Flycast's settings, set the home folder outside Android/data.",
+            "skip": ["textures/", "*.zip"]
+        },
+        {
+            "id": "redream",
+            "name": "Dreamcast (redream)",
+            "icon": "disc",
+            "group": "games",
+            "paths": {
+                "android": [],
+                "linux": []
+            },
+            "apps": {
+                "android": ["io.recompiled.redream"],
+                "linux": ["redream"]
+            },
+            "pickHint": "The folder with redream's vmu files.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "mupen64plus",
+            "name": "N64 (Mupen64Plus FZ, RMG)",
+            "icon": "game",
+            "group": "games",
+            "note": "Sync it between devices that run the same emulator.",
+            "paths": {
+                "android": [],
+                "linux": ["~/Emulation/saves/RMG/saves", "$XDG_DATA_HOME/mupen64plus/save"]
+            },
+            "apps": {
+                "android": ["org.mupen64plusae.v3.fzurita", "org.mupen64plusae.v3.fzurita.pro"],
+                "linux": ["RMG", "mupen64plus"]
+            },
+            "pickHint": "The game data folder set in Mupen64Plus FZ, or the save folder of RMG.",
+            "moveHint": "",
+            "skip": []
+        },
+        {
+            "id": "lemuroid",
+            "name": "Lemuroid",
+            "icon": "game",
+            "group": "games",
+            "paths": {
+                "android": ["$SD/Android/data/com.swordfish.lemuroid/files/saves"],
+                "linux": []
+            },
+            "apps": {
+                "android": ["com.swordfish.lemuroid"],
+                "linux": []
+            },
+            "pickHint": "The saves folder of Lemuroid.",
+            "moveHint": "Lemuroid keeps its saves in Android/data: copy them out with a file manager, or pick another folder.",
+            "skip": []
+        },
+        {
+            "id": "snes9x-ex",
+            "name": "Snes9x EX+",
+            "icon": "game",
+            "group": "games",
+            "paths": {
+                "android": [],
+                "linux": []
+            },
+            "apps": {
+                "android": ["com.explusalpha.Snes9xPlus"],
+                "linux": []
+            },
+            "pickHint": "The saves folder set in Snes9x EX+'s file path options.",
+            "moveHint": "",
             "skip": []
         },
         {
             "id": "steam",
             "name": "Steam or PC game",
             "icon": "pc",
+            "group": "games",
             "kind": "ludusavi",
-            "paths": { "android": [], "linux": [] },
+            "paths": {
+                "android": [],
+                "linux": []
+            },
             "pickHint": "Search for the game, or pick its save folder.",
             "moveHint": "",
             "skip": []

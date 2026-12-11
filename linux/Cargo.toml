@@ -24,6 +24,12 @@ quick-xml = "0.38"
 notify = { version = "8", default-features = false }
 tempfile = "3"
 tiny_http = "0.12"
+# libdbus, blocking: logind / NetworkManager signals and desktop notifications without an async runtime
+dbus = "0.9"
+# encrypted syncs (docs/options.md §7): RustCrypto, pure Rust, no runtime
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+hmac = "0.12"
 
 [profile.release]
 opt-level = "s"

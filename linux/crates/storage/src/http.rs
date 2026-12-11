@@ -3,7 +3,7 @@
 use carry_core::{Code, Error, Result};
 use std::time::Duration;
 pub use ureq::http::{Method, Request, Response};
-pub use ureq::{Agent, Body};
+pub use ureq::{Agent, Body, SendBody};
 
 pub const USER_AGENT: &str = concat!("Carry/", env!("CARGO_PKG_VERSION"), " (Linux)");
 

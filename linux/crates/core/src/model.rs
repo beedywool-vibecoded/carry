@@ -1,6 +1,7 @@
 //! The files on the storage (docs/sync.md, "On the storage"). Unknown keys are kept as read
 //! (`extra`): a newer Carry may add some, and an older one must not drop them when it writes.
 
+use crate::crypto::CryptoInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -66,8 +67,32 @@ pub struct SyncEntry {
     pub preset: String,
     #[serde(default)]
     pub created: i64,
+    /// The person's skip patterns, shared (docs/options.md §3).
+    #[serde(default)]
+    pub skip: Vec<String>,
+    /// Set: the sync is encrypted (docs/options.md §7).
+    #[serde(default)]
+    pub crypto: Option<CryptoInfo>,
+    /// The sync this one took over (encryption turned on or off): devices move their folder here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl SyncEntry {
+    pub fn new(id: &str, name: &str, preset: &str, created: i64) -> SyncEntry {
+        SyncEntry {
+            id: id.into(),
+            name: name.into(),
+            preset: preset.into(),
+            created,
+            skip: Vec::new(),
+            crypto: None,
+            replaces: None,
+            extra: Map::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,6 +195,27 @@ pub struct State {
     pub files: Files,
     #[serde(default)]
     pub versions: Vec<VersionEntry>,
+    /// What the runs did, newest first, at most [`ACTIVITY_MAX`] (docs/options.md §5).
+    #[serde(default)]
+    pub activity: Vec<Activity>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+pub const ACTIVITY_MAX: usize = 50;
+/// Paths kept per activity entry.
+pub const ACTIVITY_PATHS: usize = 10;
+
+/// One run that changed something.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Activity {
+    pub at: i64,
+    pub device: String,
+    pub up: u32,
+    pub down: u32,
+    pub removed: u32,
+    pub conflicts: u32,
+    pub paths: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -181,6 +227,7 @@ impl Default for State {
             rev: 0,
             files: Files::new(),
             versions: Vec::new(),
+            activity: Vec::new(),
             extra: Map::new(),
         }
     }

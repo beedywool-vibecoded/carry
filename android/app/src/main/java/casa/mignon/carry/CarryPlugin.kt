@@ -21,6 +21,13 @@ import casa.mignon.carry.storage.Storage
 import casa.mignon.carry.storage.StorageKind
 import casa.mignon.carry.sync.DriveAuth
 import casa.mignon.carry.sync.Engine
+import casa.mignon.carry.sync.activity
+import casa.mignon.carry.sync.changePassphrase
+import casa.mignon.carry.sync.listFiles
+import casa.mignon.carry.sync.saveFile
+import casa.mignon.carry.sync.setEncryption
+import casa.mignon.carry.sync.setSyncOptions
+import casa.mignon.carry.sync.unlock
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
@@ -72,9 +79,19 @@ class CarryPlugin : Plugin() {
         Engine.init(context)
         Engine.listen(listener)
         googleLauncher = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { onGoogle(it) }
+        instance = this
+        pendingOpen?.let { open(it) }
+    }
+
+    /** The app opened on a page (a widget's sync, a notification): the UI's router goes there. */
+    fun open(path: String) {
+        pendingOpen = null
+        // Retained: a UI still loading gets it once it listens
+        notifyListeners("open", JSObject().put("path", path), true)
     }
 
     override fun handleOnDestroy() {
+        if (instance === this) instance = null
         Engine.unlisten(listener)
         super.handleOnDestroy()
     }
@@ -230,7 +247,42 @@ class CarryPlugin : Plugin() {
 
     @PluginMethod
     fun addSync(call: PluginCall) = async(call) {
-        Engine.addSync(call.getString("name").orEmpty(), call.getString("preset").orEmpty(), call.need("folder"))
+        Engine.addSync(
+            call.getString("name").orEmpty(), call.getString("preset").orEmpty(), call.need("folder"),
+            call.getString("passphrase")?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    @PluginMethod
+    fun setSyncOptions(call: PluginCall) = async(call) { Engine.setSyncOptions(call.need("id"), call.data) }
+
+    // PBKDF2 (600000 rounds) runs on the engine's threads like everything slow
+
+    @PluginMethod
+    fun setEncryption(call: PluginCall) = async(call) {
+        val p = if (call.data.isNull("passphrase")) null else call.getString("passphrase")?.takeIf { it.isNotEmpty() }
+        Engine.setEncryption(call.need("id"), p)
+    }
+
+    @PluginMethod
+    fun changePassphrase(call: PluginCall) = async(call) {
+        Engine.changePassphrase(call.need("id"), call.getString("old").orEmpty(), call.getString("passphrase").orEmpty())
+    }
+
+    @PluginMethod
+    fun unlock(call: PluginCall) = async(call) { Engine.unlock(call.need("id"), call.getString("passphrase").orEmpty()) }
+
+    @PluginMethod
+    fun activity(call: PluginCall) = async(call) { JSONObject().put("items", Engine.activity(call.need("id"))) }
+
+    @PluginMethod
+    fun listFiles(call: PluginCall) = async(call) {
+        JSONObject().put("items", Engine.listFiles(call.need("id"), call.getString("version")?.takeIf { it.isNotEmpty() }))
+    }
+
+    @PluginMethod
+    fun saveFile(call: PluginCall) = async(call) {
+        JSONObject().put("saved", Engine.saveFile(call.need("id"), call.need("path"), call.getString("version")?.takeIf { it.isNotEmpty() }))
     }
 
     @PluginMethod
@@ -242,6 +294,13 @@ class CarryPlugin : Plugin() {
     @PluginMethod
     fun removeSync(call: PluginCall) = async(call) {
         Engine.removeSync(call.need("id"), call.getBoolean("everywhere", false) ?: false)
+    }
+
+    /** The UI started or came back to the front: a catch-up in the background, answered at once. */
+    @PluginMethod
+    fun opened(call: PluginCall) {
+        call.resolve()
+        Engine.executor.execute { Engine.catchUp() }
     }
 
     @PluginMethod
@@ -281,6 +340,10 @@ class CarryPlugin : Plugin() {
                 @android.annotation.SuppressLint("BatteryLife")
                 val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)
                 if (runCatching { startOutside(i) }.isFailure) startOutside(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            "usage" -> {
+                val ok = runCatching { startOutside(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkg)) }.isSuccess
+                if (!ok) startOutside(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
             else -> return call.reject("Unknown access.", ErrorCode.IO.id)
         }
@@ -349,5 +412,11 @@ class CarryPlugin : Plugin() {
 
     private fun startOutside(intent: Intent) {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    companion object {
+        @Volatile var instance: CarryPlugin? = null
+        /** A page asked for before the plugin loaded */
+        @Volatile var pendingOpen: String? = null
     }
 }

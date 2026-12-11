@@ -189,15 +189,32 @@ and `by` = this device. Then a normal run downloads it. Restoring never deletes 
 
 Chosen on each device (Settings → Sync), not shared:
 
-| `when`     | What it does                                                                                |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| `change`   | Watches the folders; a run 10 s after the last change; also once at start and every 6 hours |
-| `schedule` | A run every `every` minutes (15, 30, 60, 360, 1440)                                         |
-| `manual`   | Only when you tap **Sync now**                                                              |
+| `when`     | What it does                                                                    |
+| ---------- | ------------------------------------------------------------------------------- |
+| `change`   | Watches the folders: a run 10 s after the last change, plus the catch-ups below |
+| `schedule` | A run every `every` minutes (15, 30, 60, 360, 1440), and when Carry is opened   |
+| `manual`   | Only when you tap **Sync now**                                                  |
+
+**Catch-ups** (`change` only) bring what other devices changed before you start playing or
+working, so nobody has to tap Sync now:
+
+- At start (boot, login, the service starting).
+- When Carry is opened or comes back to the front (the UI calls `opened`, bridge.md).
+- Android: when the phone is unlocked (`ACTION_USER_PRESENT`) and when the network comes back.
+- Linux: when the machine wakes from sleep (logind's `PrepareForSleep(false)`: the Steam Deck's
+  usual way back) and when the network comes back.
+- A light check every 5 minutes: per sync, only `state.json`'s version is read (Drive: the
+  file's `version`; Nextcloud: a depth-0 PROPFIND for its ETag). A full run only for the syncs
+  whose `state.json` changed since this device's last run. Nothing is downloaded otherwise.
+
+A catch-up runs at most once a minute (the triggers often come together: unlock, network, open)
+and never while a run is going (one is queued instead). It is a normal run: it also uploads what
+changed here. The 6-hourly run of earlier versions is replaced by these.
 
 Defaults: `when: change`, `every: 60`, `wifiOnly: true`, `keepVersions: 10`. `wifiOnly` is Android
-only (Linux ignores it). **Sync now** always works, also on mobile data. A background run that
-fails only because there is no network says nothing (no notification); other failures leave one.
+only (Linux ignores it); catch-ups respect it, **Sync now** doesn't (it always works, also on mobile
+data). A background run that fails only because there is no network says nothing (no
+notification); other failures leave one.
 
 ## Changing a folder, disconnecting
 
@@ -230,3 +247,12 @@ to skip. See the file's own `"//"` notes.
 Native sides return messages ready to show, ending with a period: "Google Drive refused the sign-in.
 Connect again.", "Nextcloud can't be reached.", "No space left on Google Drive.", "Can't read this
 folder. Allow file access in Settings.". Codes (for the UI to act on) are in [bridge.md](bridge.md).
+
+## A run cut half-way
+
+A run that stops before its state.json write (no network, the app killed) must not upload the same
+file again or make a version of a file over an identical copy. Each side remembers what it already
+did, its own way: Android keeps a run journal per sync on the phone (`files/journals/<id>.jsonl`,
+cleared once state.json is written); Linux tags every upload with its content (Nextcloud's
+`OC-Checksum` header, Drive's `appProperties`; a keyed tag for encrypted syncs, so no plain hash
+reaches the storage) and checks the tag before replacing a file.

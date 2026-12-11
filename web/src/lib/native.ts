@@ -16,7 +16,7 @@ type Wire = Record<string, unknown>;
 /** The calls both native sides answer, as they answer them (lists wrapped) */
 interface WireBridge {
     call(method: string, args: Wire): Promise<unknown>;
-    on(event: 'status' | 'progress', cb: (data: unknown) => void): () => void;
+    on(event: 'status' | 'progress' | 'open', cb: (data: unknown) => void): () => void;
 }
 
 function capacitorWire(): WireBridge {
@@ -89,8 +89,16 @@ function fromWire(w: WireBridge): CarryBridge {
         setFolder: status('setFolder'),
         renameSync: status('renameSync'),
         removeSync: status('removeSync'),
+        opened: () => none('opened')({}),
         syncNow: status('syncNow'),
         versions: (o) => w.call('versions', o) as ReturnType<CarryBridge['versions']>,
+        setSyncOptions: status('setSyncOptions'),
+        setEncryption: status('setEncryption'),
+        changePassphrase: status('changePassphrase'),
+        unlock: status('unlock'),
+        activity: (o) => w.call('activity', o) as ReturnType<CarryBridge['activity']>,
+        listFiles: (o) => w.call('listFiles', o) as ReturnType<CarryBridge['listFiles']>,
+        saveFile: (o) => w.call('saveFile', o) as ReturnType<CarryBridge['saveFile']>,
         restore: status('restore'),
         setSettings: status('setSettings'),
         renameDevice: status('renameDevice'),
@@ -99,6 +107,14 @@ function fromWire(w: WireBridge): CarryBridge {
         openUrl: none('openUrl'),
         onStatus: (cb) => w.on('status', (d) => cb(d as Status)),
         onProgress: (cb) => w.on('progress', (d) => cb(d as Progress | null)),
+        // Linux's `open` event is carryd's (a URL for the app to open), never a page: Android only
+        onOpen: (cb) =>
+            shell === 'android'
+                ? w.on('open', (d) => {
+                      const path = (d as { path?: unknown } | null)?.path;
+                      if (typeof path === 'string' && path.startsWith('/')) cb(path);
+                  })
+                : () => {},
     };
 }
 

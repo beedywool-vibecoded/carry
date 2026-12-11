@@ -7,7 +7,7 @@ import type { Access } from '@/lib/bridge';
 import { carry } from '@/lib/native';
 
 const props = defineProps<{ kind: keyof Access }>();
-const TEXT: Record<keyof Access, { icon: 'folderOpen' | 'bell' | 'battery'; title: string; hint: string }> = {
+const TEXT: Record<keyof Access, { icon: 'folderOpen' | 'bell' | 'battery' | 'game'; title: string; hint: string }> = {
     files: {
         icon: 'folderOpen',
         title: 'Carry needs access to your files.',
@@ -19,6 +19,11 @@ const TEXT: Record<keyof Access, { icon: 'folderOpen' | 'bell' | 'battery'; titl
         hint: 'To watch your folders in the background.',
     },
     battery: { icon: 'battery', title: 'Battery saving stops Carry.', hint: 'Let it run in the background.' },
+    usage: {
+        icon: 'game',
+        title: 'Carry needs usage access.',
+        hint: 'To wait while a game is open.',
+    },
 };
 const t = computed(() => TEXT[props.kind]);
 </script>

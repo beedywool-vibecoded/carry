@@ -81,6 +81,36 @@ pub fn plan(base: &Files, local: &Files, remote: &Files, now: i64) -> Vec<Step> 
     out
 }
 
+/// This device's direction for a sync (docs/options.md §2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Both,
+    /// A one-way source: uploads what changes here, never changes the folder from the storage.
+    Send,
+}
+
+/// What a device in `send` mode keeps of a plan (spec/merge.mjs `direct`). A dropped action leaves
+/// that path's base as it was, so the next run plans and drops it again: stable, nothing to keep.
+pub fn direct(steps: Vec<Step>, mode: Mode, keep_deleted: bool) -> Vec<Step> {
+    if mode == Mode::Both {
+        return steps;
+    }
+    steps
+        .into_iter()
+        .filter_map(|s| match s.action {
+            Action::Download | Action::DeleteLocal => None,
+            Action::DeleteRemote if keep_deleted => None,
+            Action::KeepLocal => Some(Step {
+                path: s.path,
+                action: Action::Upload,
+            }),
+            _ => Some(s),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +124,14 @@ mod tests {
         local: Files,
         remote: Files,
         expect: Vec<Step>,
+        #[serde(default)]
+        mode: Mode,
+        #[serde(default = "yes", rename = "keepDeleted")]
+        keep_deleted: bool,
+    }
+
+    fn yes() -> bool {
+        true
     }
 
     #[derive(Deserialize)]
@@ -105,9 +143,19 @@ mod tests {
     fn shared_fixtures() {
         let text = include_str!("../../../../spec/fixtures/merge.json");
         let fixture: Fixture = serde_json::from_str(text).unwrap();
-        assert!(fixture.cases.len() >= 19);
+        assert!(fixture.cases.len() >= 22);
+        assert!(
+            fixture
+                .cases
+                .iter()
+                .any(|c| c.mode == Mode::Send && !c.keep_deleted)
+        );
         for c in fixture.cases {
-            let got = plan(&c.base, &c.local, &c.remote, c.now);
+            let got = direct(
+                plan(&c.base, &c.local, &c.remote, c.now),
+                c.mode,
+                c.keep_deleted,
+            );
             assert_eq!(got, c.expect, "case {:?}", c.name);
         }
     }

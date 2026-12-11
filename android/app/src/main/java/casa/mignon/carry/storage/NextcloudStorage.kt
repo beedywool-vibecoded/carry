@@ -67,24 +67,24 @@ class NextcloudStorage(
 
     override fun upload(path: String, source: Source) = put(path) { req(url(path)).put(source.body()).build() }
 
-    override fun readText(path: String): Tagged? = http.call({ get(path) }) { r ->
+    override fun readBytes(path: String): Tagged? = http.call({ get(path) }) { r ->
         when {
             r.code == 404 -> null.also { mtimes.remove(path) }
             r.isSuccessful -> {
                 r.headers.getDate("Last-Modified")?.let { mtimes[path] = it.time / 1000 }
-                Tagged(r.body!!.string(), r.header("ETag") ?: r.header("OC-ETag") ?: "")
+                Tagged(r.body!!.bytes(), r.header("ETag") ?: r.header("OC-ETag") ?: "")
             }
             else -> http.fail(r)
         }
     }
 
-    override fun writeText(path: String, text: String, token: String?) {
+    override fun writeBytes(path: String, bytes: ByteArray, token: String?) {
         // Nextcloud's ETag is made of the mtime in seconds, the inode and the size: two writes of the
         // same size within a second could keep it, and a stale If-Match would then go through. A
         // modification time always ahead of the last one makes every write change the ETag.
         val mtime = maxOf(clock() / 1000, (mtimes[path] ?: 0L) + 1)
         put(path) {
-            val b = req(url(path)).put(text.toRequestBody(JSON)).header("X-OC-MTime", mtime.toString())
+            val b = req(url(path)).put(bytes.toRequestBody(BINARY)).header("X-OC-MTime", mtime.toString())
             if (token == null) b.header("If-None-Match", "*") else b.header("If-Match", token)
             b.build()
         }
@@ -145,6 +145,8 @@ class NextcloudStorage(
 
     override fun stat(path: String): Item? = propfind(path, 0)?.firstOrNull()
 
+    override fun version(path: String): String? = stat(path)?.tag
+
     /** The folder (or file) itself first, then its children. */
     private fun propfind(path: String, depth: Int): List<Item>? {
         val target = url(path)
@@ -172,7 +174,8 @@ class NextcloudStorage(
             val segs = base.resolve(href)?.pathSegments?.filter { it.isNotEmpty() } ?: continue
             val folder = e.getElementsByTagNameNS(DAV, "collection").length > 0
             val size = e.getElementsByTagNameNS(DAV, "getcontentlength").item(0)?.textContent?.trim()?.toLongOrNull() ?: 0L
-            val item = Item(segs.lastOrNull() ?: "", folder, size)
+            val tag = e.getElementsByTagNameNS(DAV, "getetag").item(0)?.textContent?.trim().orEmpty()
+            val item = Item(segs.lastOrNull() ?: "", folder, size, tag)
             if (segs == self) first = item else rest += item
         }
         return listOfNotNull(first) + rest
@@ -197,7 +200,7 @@ class NextcloudStorage(
 
     companion object {
         private const val DAV = "DAV:"
-        private val JSON = "application/json; charset=utf-8".toMediaType()
+        private val BINARY = "application/octet-stream".toMediaType()
         private val XML = "application/xml; charset=utf-8".toMediaType()
         private const val PROPFIND = """<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>"""

@@ -11,7 +11,7 @@ platform carries it. The sync rules themselves are in [sync.md](sync.md).
 - Methods that answer a list wrap it: `detect` → `{ "items": Detected[] }`, `searchPcGames` →
   `{ "items": PcGame[] }`, `versions` → `{ "versions": Version[] }`, `pickFolder` →
   `{ "folder": string | null }`. Methods typed `Promise<Status>` answer the `Status` object itself.
-  `requestAccess`, `installUpdate`, `openUrl` answer `{}`.
+  `requestAccess`, `installUpdate`, `openUrl`, `opened` answer `{}`.
 - A failure carries a `code` (`ErrorCode`: `auth`, `offline`, `space`, `access`, `busy`,
   `cancelled`, `io`) and a `message` written for people, ending with a period, shown as is.
 - Two events: `status` (a whole `Status`, after anything changed: a run started or ended, a setting,
@@ -21,11 +21,18 @@ platform carries it. The sync rules themselves are in [sync.md](sync.md).
 - `Status.moved` is set whenever the connected library's carry.json has `moved`. `versions` answers
   newest first. `searchPcGames` on Android rejects with `io`: "PC games are on Linux only."
 - Times are ms since epoch, sizes in bytes. Paths are the platform's absolute paths.
+- `opened` is called when the UI starts and each time it comes back to the front (Android's
+  `resume`, the Linux window's focus). It answers at once; the native side starts a catch-up in the
+  background when `when` is `change` or `schedule` (sync.md, "When a device syncs": at most once a
+  minute, Wi-Fi only respected), nothing in `manual`.
 - `syncNow` resolves when the run is done (the UI shows a loader in the button meanwhile).
   `connectDrive` / `connectNextcloud` resolve when the sign-in is finished, or reject with
   `cancelled` (the sign-in page closed, or 10 minutes passed).
 
 ## Android (Capacitor)
+
+The plugin also emits `open` with `{ "path": "/sync/<id>" }` (retained until the UI listens) when a
+notification, the widget or the tile opens Carry on a page; the UI goes there.
 
 - Plugin `Carry` (`@CapacitorPlugin(name = "Carry")`, `CarryPlugin.kt`), registered in
   `MainActivity` before `super.onCreate`. Each method is a `@PluginMethod` with the same name.

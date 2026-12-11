@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="surface">#FEF7FF</color>
+    <!-- The widget; Android 12+ takes the system's dynamic colors instead (values-v31) -->
+    <color name="widget_bg">#F3EDF7</color>
+    <color name="widget_text">#1D1B20</color>
+    <color name="widget_dim">#49454F</color>
+    <color name="widget_accent">#6750A4</color>
+    <color name="widget_on_accent">#FFFFFF</color>
 </resources>

@@ -2,14 +2,14 @@
 //! `restored` version, the version's files are copied back to `files/` with `modified` = now.
 //! The next run downloads them. The version restored is never deleted.
 
+use crate::crypto::FolderKey;
 use crate::error::{Error, Result};
 use crate::hash::HashWriter;
 use crate::ids::version_id;
-use crate::model::{
-    FileEntry, Reason, State, VersionEntry, file_path, safe_path, state_path, version_path,
-};
+use crate::layout::{Got, Layout};
+use crate::model::{FileEntry, Reason, State, VersionEntry, safe_path};
 use crate::run::{ATTEMPTS, Progress, ProgressFn, delete_versions, expire_tombstones, prune};
-use crate::storage::{Storage, get_json, to_json};
+use crate::storage::Storage;
 use std::collections::{BTreeSet, HashMap};
 
 pub struct Restore<'a> {
@@ -20,6 +20,8 @@ pub struct Restore<'a> {
     pub keep_versions: u32,
     pub now: &'a (dyn Fn() -> i64 + Sync),
     pub progress: ProgressFn<'a>,
+    /// Set for an encrypted sync.
+    pub key: Option<&'a FolderKey>,
 }
 
 pub fn restore(r: &Restore) -> Result<State> {
@@ -31,13 +33,17 @@ pub fn restore(r: &Restore) -> Result<State> {
 fn restore_inner(r: &Restore) -> Result<State> {
     let gone = || Error::io("This version is gone.");
     let s = r.storage;
+    let layout = Layout {
+        sync: r.sync,
+        key: r.key,
+    };
     // Work already done by an attempt whose state.json write lost: not done twice
     let mut hashes: HashMap<String, Option<(String, u64)>> = HashMap::new();
     let mut moved: BTreeSet<String> = BTreeSet::new();
     let mut copied: BTreeSet<String> = BTreeSet::new();
     let mut rid: Option<String> = None;
     for _ in 0..ATTEMPTS {
-        let (state, tag) = get_json::<State>(s, &state_path(r.sync))?.ok_or_else(gone)?;
+        let (state, tag) = layout.read_state(s)?.ok_or_else(gone)?;
         let v = state
             .versions
             .iter()
@@ -65,12 +71,12 @@ fn restore_inner(r: &Restore) -> Result<State> {
             if !safe_path(p) {
                 continue;
             }
-            let from = version_path(r.sync, &v.id, p);
+            let from = layout.version(&v.id, p);
             let found = match hashes.get(p) {
                 Some(h) => h.clone(),
                 None => {
                     let mut w = HashWriter::new(std::io::sink());
-                    let h = if s.download(&from, &mut w)? {
+                    let h = if layout.download(s, &from, &mut w)? == Got::Done {
                         let (_, hash, size) = w.finish();
                         Some((hash, size))
                     } else {
@@ -88,9 +94,7 @@ fn restore_inner(r: &Restore) -> Result<State> {
                 continue;
             }
             if let Some(c) = current {
-                if !moved.contains(p)
-                    && s.rename(&file_path(r.sync, p), &version_path(r.sync, &rid, p))?
-                {
+                if !moved.contains(p) && s.rename(&layout.file(p), &layout.version(&rid, p))? {
                     moved.insert(p.clone());
                 }
                 if moved.contains(p) {
@@ -98,7 +102,7 @@ fn restore_inner(r: &Restore) -> Result<State> {
                 }
             }
             if !copied.contains(p) {
-                if !s.copy(&from, &file_path(r.sync, p))? {
+                if !s.copy(&from, &layout.file(p))? {
                     continue;
                 }
                 copied.insert(p.clone());
@@ -125,7 +129,7 @@ fn restore_inner(r: &Restore) -> Result<State> {
         let dropped = prune(&mut st, r.keep_versions, Some(r.version));
         expire_tombstones(&mut st, now);
         st.rev = state.rev + 1;
-        if s.put_if(&state_path(r.sync), &to_json(&st), Some(&tag))? {
+        if layout.write_state(s, &st, Some(&tag))? {
             delete_versions(s, r.sync, &dropped);
             return Ok(st);
         }

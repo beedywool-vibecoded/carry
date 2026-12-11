@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// One game: how it is doing and its folder here (change it, sync now), the devices it is on, and its
-// versions on the storage, each one restorable. The ⋮ menu renames it, stops it here, or removes it
-// everywhere (its files and versions on the storage; the folders on the devices stay).
+// One folder: how it is doing and where it is here (change it, sync now, send only), the devices it
+// is on, its options shared by every device (skip patterns, encryption), what happened lately, and
+// its versions on the storage, each one restorable. Files browses what the storage holds. The ⋮ menu
+// renames it, changes its encryption, stops it here, or removes it everywhere.
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '@beedywool/kit/components/Icon.vue';
@@ -15,12 +16,15 @@ import Collapse from '@beedywool/kit/components/Collapse.vue';
 import { ago, formatBytes, fullDate } from '@beedywool/kit/lib/format';
 import { confirmAction, confirmDelete } from '@beedywool/kit/lib/confirm';
 import { toast } from '@beedywool/kit/lib/ui';
+import SwitchRow from '@beedywool/kit/components/SwitchRow.vue';
+import M3Reveal from '@beedywool/kit/components/M3Reveal.vue';
 import AddSyncDialog from '@/components/AddSyncDialog.vue';
+import PassphraseDialog from '@/components/PassphraseDialog.vue';
 import { act, state } from '@/lib/state';
 import { carry } from '@/lib/native';
 import { iconOf } from '@/lib/presets';
 import { REASONS, STORAGE_NAMES, filesText, folderText, stateText } from '@/lib/words';
-import { bridgeError, type Version } from '@/lib/bridge';
+import { bridgeError, type ActivityItem, type Version } from '@/lib/bridge';
 import { loadDetected } from '@/lib/detect';
 
 const route = useRoute();
@@ -58,6 +62,96 @@ watch(
         if (before && now !== before) void loadVersions();
     }
 );
+
+// What happened lately (state.json's activity), read with the versions
+const activity = ref<ActivityItem[] | null>(null);
+async function loadActivity() {
+    try {
+        activity.value = (await carry.activity({ id: id.value })).items;
+    } catch {
+        activity.value = [];
+    }
+}
+watch(
+    id,
+    () => {
+        activity.value = null;
+        void loadActivity();
+    },
+    { immediate: true }
+);
+watch(
+    () => x.value?.lastSync,
+    (now, before) => {
+        if (before && now !== before) void loadActivity();
+    }
+);
+function activityText(a: ActivityItem): string {
+    const parts: string[] = [];
+    if (a.up) parts.push(`${filesText(a.up)} sent`);
+    if (a.down) parts.push(`${filesText(a.down)} received`);
+    if (a.removed) parts.push(`${a.removed} removed`);
+    if (a.conflicts) parts.push(a.conflicts === 1 ? '1 conflict' : `${a.conflicts} conflicts`);
+    return parts.join(', ') || 'Nothing changed';
+}
+
+// This device only: both ways or send only, and what a deletion here does then
+const sendOnly = computed({
+    get: () => x.value?.mode === 'send',
+    set: (v: boolean) => void act(() => carry.setSyncOptions({ id: id.value, mode: v ? 'send' : 'both' })),
+});
+const keepDeleted = computed({
+    get: () => x.value?.keepDeleted ?? true,
+    set: (v: boolean) => void act(() => carry.setSyncOptions({ id: id.value, keepDeleted: v })),
+});
+
+// Skip patterns: shared by every device
+const pattern = ref('');
+async function addSkip() {
+    const p = pattern.value.trim();
+    if (!p || !x.value || x.value.skip.includes(p)) return;
+    const r = await act(() => carry.setSyncOptions({ id: id.value, skip: [...x.value!.skip, p] }));
+    if (r) pattern.value = '';
+}
+function dropSkip(p: string) {
+    if (!x.value) return;
+    void act(() => carry.setSyncOptions({ id: id.value, skip: x.value!.skip.filter((q) => q !== p) }));
+}
+
+// Encryption: one dialog, three uses
+const passMode = ref<'set' | 'change' | 'unlock'>('set');
+const passOpen = ref(false);
+function openPass(mode: 'set' | 'change' | 'unlock') {
+    passMode.value = mode;
+    passOpen.value = true;
+}
+async function runPass(o: { old: string; passphrase: string }): Promise<boolean> {
+    if (passMode.value === 'unlock')
+        return Boolean(await act(() => carry.unlock({ id: id.value, passphrase: o.passphrase }), 'Unlocked.'));
+    if (passMode.value === 'change')
+        return Boolean(
+            await act(
+                () => carry.changePassphrase({ id: id.value, old: o.old, passphrase: o.passphrase }),
+                'Passphrase changed.'
+            )
+        );
+    const ok = await confirmAction(
+        'Encrypt this folder?',
+        'Its old versions are removed. Every device needs Carry 0.2 or newer, and this passphrase.',
+        'Encrypt'
+    );
+    if (!ok) return false;
+    passOpen.value = false;
+    return Boolean(await act(() => carry.setEncryption({ id: id.value, passphrase: o.passphrase }), 'Encrypted.'));
+}
+async function decrypt() {
+    const ok = await confirmAction(
+        'Stop encrypting?',
+        `Its files are stored plainly on ${storage.value} again. Its old versions are removed.`,
+        'Stop encrypting'
+    );
+    if (ok) await act(() => carry.setEncryption({ id: id.value, passphrase: null }), 'No longer encrypted.');
+}
 
 const syncing = ref(false);
 async function syncNow() {
@@ -120,8 +214,17 @@ async function removeEverywhere() {
     if (r) void router.replace('/');
 }
 
+const cryptoMenu = computed<MenuItem[]>(() =>
+    x.value?.encrypted
+        ? [
+              { label: 'Change passphrase', icon: 'key', run: () => openPass('change'), disabled: x.value.locked },
+              { label: 'Stop encrypting', icon: 'lockOpen', run: () => void decrypt(), disabled: x.value.locked },
+          ]
+        : [{ label: 'Encrypt', icon: 'lock', run: () => openPass('set'), disabled: !x.value?.folder }]
+);
 const menu = computed<MenuItem[]>(() => [
     { label: 'Rename', icon: 'edit', run: openRename },
+    ...cryptoMenu.value,
     { label: 'Stop syncing here', icon: 'close', run: () => void stopHere(), disabled: !x.value?.folder },
     { label: 'Remove everywhere', icon: 'remove', danger: true, run: () => void removeEverywhere() },
 ]);
@@ -153,6 +256,15 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
             </div>
         </div>
 
+        <section v-if="x.locked" class="card note-card">
+            <Icon name="lock" />
+            <div class="grow">
+                <div>This folder is encrypted.</div>
+                <div class="small">Type its passphrase to sync it here.</div>
+            </div>
+            <button type="button" class="btn btn-filled st" @click="openPass('unlock')">Unlock</button>
+        </section>
+
         <div class="page-cols">
             <div class="col">
                 <section class="card">
@@ -183,6 +295,22 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
                             {{ x.folder ? 'Change' : 'Set up' }}
                         </button>
                     </div>
+                    <div v-if="x.folder" class="linked">
+                        <SwitchRow
+                            v-model="sendOnly"
+                            label="Send only"
+                            :hint="sendOnly ? 'Nothing here changes from other devices.' : 'Changes go both ways.'"
+                            icon="upload"
+                        />
+                        <M3Reveal :show="sendOnly">
+                            <SwitchRow
+                                v-model="keepDeleted"
+                                label="Keep what I delete here"
+                                :hint="keepDeleted ? `It stays on ${storage}.` : `It's removed from ${storage} too.`"
+                                icon="history"
+                            />
+                        </M3Reveal>
+                    </div>
                     <div class="setting who">
                         <Icon name="devices" :size="20" class="muted" />
                         <div class="grow">
@@ -190,6 +318,83 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
                             <div class="muted small">{{ x.devices.length ? x.devices.join(', ') : 'None yet' }}</div>
                         </div>
                     </div>
+                </section>
+                <section class="card">
+                    <div class="card-head">
+                        <Icon name="tune" />
+                        <h2>On every device</h2>
+                    </div>
+                    <div class="setting who">
+                        <Icon :name="x.encrypted ? 'lock' : 'lockOpen'" :size="20" class="muted" />
+                        <div class="grow">
+                            <div>{{ x.encrypted ? 'Encrypted' : 'Not encrypted' }}</div>
+                            <div class="muted small">
+                                {{ x.encrypted ? 'Only your passphrase opens it.' : `Plain files on ${storage}.` }}
+                            </div>
+                        </div>
+                        <button
+                            v-if="!x.encrypted"
+                            type="button"
+                            class="btn btn-tonal st"
+                            :disabled="!x.folder"
+                            @click="openPass('set')"
+                        >
+                            Encrypt
+                        </button>
+                    </div>
+                    <div class="setting who">
+                        <Icon name="folderOpen" :size="20" class="muted" />
+                        <div class="grow">
+                            <div>Files on {{ storage }}</div>
+                            <div class="muted small">Save any file to this device.</div>
+                        </div>
+                        <RouterLink :to="`/sync/${x.id}/files`" class="btn btn-tonal st">Browse</RouterLink>
+                    </div>
+                    <div class="skip">
+                        <div class="muted small">Skip</div>
+                        <div class="chips">
+                            <span v-for="p in x.skip" :key="p" class="chip chip-outline">
+                                {{ p }}
+                                <button
+                                    v-tip="'Remove'"
+                                    type="button"
+                                    class="x"
+                                    :aria-label="`Remove ${p}`"
+                                    @click="dropSkip(p)"
+                                >
+                                    <Icon name="close" :size="14" />
+                                </button>
+                            </span>
+                            <span v-if="!x.skip.length" class="muted small">Nothing yet.</span>
+                        </div>
+                        <form class="add" @submit.prevent="addSkip">
+                            <label class="tf grow">
+                                <span class="lbl">Add a pattern</span>
+                                <input v-model="pattern" placeholder="*.tmp or cache/" enterkeyhint="done" />
+                            </label>
+                            <button type="submit" class="btn btn-tonal st" :disabled="!pattern.trim()">Add</button>
+                        </form>
+                    </div>
+                </section>
+                <section class="card">
+                    <div class="card-head">
+                        <Icon name="list" />
+                        <h2>What happened</h2>
+                    </div>
+                    <LoadSwap :ready="activity !== null">
+                        <template #skeleton><SkeletonBlock kind="rows" :count="3" /></template>
+                        <p v-if="!activity?.length" class="muted small none">Nothing yet.</p>
+                        <div v-for="a in activity?.slice(0, 5)" :key="a.at" class="setting who">
+                            <Icon :name="a.conflicts ? 'conflict' : 'sync'" :size="20" class="muted" />
+                            <div class="grow">
+                                <div v-tip="fullDate(a.at)">{{ ago(a.at) }}, {{ a.device }}</div>
+                                <div class="muted small">{{ activityText(a) }}</div>
+                                <div v-if="a.paths.length" class="muted small path">
+                                    {{ a.paths.slice(0, 3).join(', ') }}{{ a.paths.length > 3 ? '…' : '' }}
+                                </div>
+                            </div>
+                        </div>
+                    </LoadSwap>
                 </section>
             </div>
             <div class="col">
@@ -235,6 +440,7 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
         </div>
 
         <AddSyncDialog v-model="setupOpen" :setup="x" />
+        <PassphraseDialog v-model="passOpen" :mode="passMode" :name="x.name" :run="runPass" />
         <M3Dialog v-model="renameOpen" title="Rename">
             <form @submit.prevent="rename">
                 <label class="tf">
@@ -265,6 +471,38 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
 }
 .bar {
     margin-bottom: 12px;
+}
+.col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.note-card {
+    margin-bottom: 16px;
+}
+.skip {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+}
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.chip .x {
+    display: inline-flex;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+.add {
+    display: flex;
+    gap: 8px;
+    align-items: center;
 }
 </style>
 

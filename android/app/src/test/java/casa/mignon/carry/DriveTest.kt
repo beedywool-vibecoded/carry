@@ -131,6 +131,22 @@ class DriveTest {
     }
 
     @Test
+    fun versionReadsOnlyTheVersionField() {
+        drive.writeText("syncs/k/state.json", "{}", null)
+        val v1 = drive.version("syncs/k/state.json")!!
+        assertEquals(drive.readText("syncs/k/state.json")!!.token, v1)
+        fake.requests.clear()
+        assertEquals(v1, drive.version("syncs/k/state.json"))
+        // Folder ids are remembered: one query for the file, no download
+        assertEquals(1, fake.requests.size)
+        assertTrue(fake.requests.none { it.contains("alt=media") })
+        drive.writeText("syncs/k/state.json", "{\"rev\":1}", v1)
+        assertTrue(drive.version("syncs/k/state.json") != v1)
+        assertNull(drive.version("syncs/k/nope.json"))
+        assertNull(drive.version("syncs/k"))
+    }
+
+    @Test
     fun account() {
         assertEquals("ann@example.com", drive.account())
     }

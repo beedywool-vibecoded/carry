@@ -31,7 +31,7 @@ jobs:
             - name: Install
               run: npm ci && (cd web && npm ci)
             - name: Format, lint, merge cases
-              run: npm run format:check && npm run lint && node --test spec/merge.test.mjs
+              run: npm run format:check && npm run lint && node --test spec/*.test.mjs
             - name: Web build and tests
               working-directory: web
               run: npm run build && npm test

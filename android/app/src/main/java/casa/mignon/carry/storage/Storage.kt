@@ -18,10 +18,12 @@ enum class StorageKind(val id: String, val label: String) {
 class Source(val size: Long, val open: () -> InputStream)
 
 /** A file or folder on the storage. */
-data class Item(val name: String, val folder: Boolean, val size: Long)
+data class Item(val name: String, val folder: Boolean, val size: Long, /** ETag (Nextcloud) or version (Drive) */ val tag: String = "")
 
-/** A small text file with the token a conditional write must present (an ETag, Drive's `version`). */
-class Tagged(val text: String, val token: String)
+/** A small file (state.json, carry.json) with the token a conditional write must present (an ETag, Drive's `version`). */
+class Tagged(val bytes: ByteArray, val token: String) {
+    val text: String get() = String(bytes, Charsets.UTF_8)
+}
 
 /** The file changed (or appeared) since it was read: the conditional write was refused. */
 class StaleException : Exception("stale")
@@ -40,14 +42,18 @@ interface Storage {
     /** Writes (or overwrites) the file, creating missing parent folders. */
     fun upload(path: String, source: Source)
 
-    /** A small text file with its token, or null when it doesn't exist. */
-    fun readText(path: String): Tagged?
+    /** A small file with its token, or null when it doesn't exist. */
+    fun readBytes(path: String): Tagged?
 
     /**
-     * Writes the text only if the file still has [token], or, when [token] is null, only if it
+     * Writes the bytes only if the file still has [token], or, when [token] is null, only if it
      * doesn't exist yet. Throws [StaleException] otherwise.
      */
-    fun writeText(path: String, text: String, token: String?)
+    fun writeBytes(path: String, bytes: ByteArray, token: String?)
+
+    fun readText(path: String): Tagged? = readBytes(path)
+
+    fun writeText(path: String, text: String, token: String?) = writeBytes(path, text.toByteArray(Charsets.UTF_8), token)
 
     /**
      * Moves a file, creating the destination's parent folders; overwrites the destination. False
@@ -66,6 +72,13 @@ interface Storage {
 
     /** One file or folder, or null when it doesn't exist. */
     fun stat(path: String): Item?
+
+    /**
+     * A file's version without its content (Nextcloud's ETag, Drive's `version`), or null when it
+     * doesn't exist: one cheap request, for the catch-ups' light check. Compared only with what
+     * this same method answered earlier.
+     */
+    fun version(path: String): String?
 
     /** The account as the storage names it (an e-mail, user@server). */
     fun account(): String

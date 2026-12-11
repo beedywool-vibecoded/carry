@@ -2,6 +2,9 @@
 //! when opened and destroyed when closed (no hidden WebView in memory). The window's one command,
 //! `carry(method, args)`, goes to carryd over its Unix socket; the app answers `pickFolder`,
 //! `openUrl`, `installUpdate` and `requestAccess` itself.
+//!
+//! `--window` (Steam's Game Mode, docs/options.md §10): no tray, the window full screen, and the
+//! app quits when it closes (carryd keeps syncing).
 
 mod bridge;
 
@@ -17,6 +20,8 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Quit was chosen: the window's end is the app's end, not a return to the tray.
 static QUITTING: AtomicBool = AtomicBool::new(false);
+/// Started with `--window`: Game Mode, where there is no tray.
+static WINDOW_MODE: AtomicBool = AtomicBool::new(false);
 
 /// Back to the tray with the memory of a fresh start. WebKit keeps its network process and the
 /// app keeps its heap after the window is gone (about 240 MB more than a fresh tray app), so
@@ -49,11 +54,13 @@ fn show_window(app: &AppHandle) {
             let _ = w.set_focus();
             return;
         }
+        let full = WINDOW_MODE.load(Ordering::SeqCst);
         if let Err(e) =
             WebviewWindowBuilder::new(&app2, "main", WebviewUrl::App("index.html".into()))
                 .title("Carry")
                 .inner_size(480.0, 780.0)
                 .min_inner_size(360.0, 520.0)
+                .fullscreen(full)
                 .build()
         {
             eprintln!("carry: can't open the window: {e}");
@@ -101,15 +108,29 @@ async fn carry(app: AppHandle, method: String, args: Option<Value>) -> Result<Va
 
 fn main() {
     let tray_only = std::env::args().any(|a| a == "--tray");
-    let app = tauri::Builder::default()
-        // first: a second launch only opens the window of the running one
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let window_mode = std::env::args().any(|a| a == "--window");
+    WINDOW_MODE.store(window_mode, Ordering::SeqCst);
+    let mut builder = tauri::Builder::default();
+    if !window_mode {
+        // first: a second launch only opens the window of the running one. Not in Game Mode:
+        // Steam follows the process it started, which must be the one showing the window
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app)
-        }))
+        }));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![carry])
         .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event
+                && window.label() == "main"
+                && WINDOW_MODE.load(Ordering::SeqCst)
+            {
+                QUITTING.store(true, Ordering::SeqCst);
+                window.app_handle().exit(0);
+                return;
+            }
             if let WindowEvent::Destroyed = event
                 && window.label() == "main"
                 && !QUITTING.load(Ordering::SeqCst)
@@ -127,6 +148,10 @@ fn main() {
                 let _ = bridge.ensure();
             });
 
+            if window_mode {
+                show_window(&handle);
+                return Ok(());
+            }
             let open = MenuItem::with_id(app, "open", "Open Carry", true, None::<&str>)?;
             let sync = MenuItem::with_id(app, "sync", "Sync now", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -178,6 +203,7 @@ fn main() {
         if let RunEvent::ExitRequested {
             code: None, api, ..
         } = event
+            && !WINDOW_MODE.load(Ordering::SeqCst)
         {
             api.prevent_exit();
         }

@@ -13,6 +13,8 @@ pub struct Dirs {
     /// ~/.config: where google.json may override the build's OAuth client
     pub config: PathBuf,
     pub socket: PathBuf,
+    /// $XDG_DOWNLOAD_DIR: where `saveFile` writes (Downloads/Carry/<sync name>/…)
+    pub downloads: PathBuf,
 }
 
 fn home() -> PathBuf {
@@ -57,6 +59,10 @@ impl Dirs {
                 .unwrap_or_else(|| xdg("XDG_CACHE_HOME", ".cache").join("carry")),
             config: xdg("XDG_CONFIG_HOME", ".config"),
             socket: socket_path(),
+            downloads: carry_core::presets::Env::from_system()
+                .user_dir("XDG_DOWNLOAD_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join("Downloads")),
         }
     }
 }

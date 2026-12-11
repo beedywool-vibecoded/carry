@@ -5,6 +5,7 @@
 #   ~/.config/systemd/user/carryd.service   started at login, also in Game Mode
 #   ~/.config/autostart/carry-tray.desktop  the tray icon at login (desktop sessions)
 #   ~/.local/share/applications/…           "Carry" in the app menu
+#   Steam's shortcuts.vdf                   "Carry" in Game Mode (a non-Steam game, --window)
 #
 #   sh install.sh [--appimage FILE] [--carryd FILE]   install or update
 #   sh install.sh --uninstall                          remove (your settings stay in ~/.local/share/carry)
@@ -22,6 +23,28 @@ icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Carry: %s\n' "$*" >&2; exit 1; }
+first() { for f in "$@"; do [ -f "$f" ] && { printf '%s' "$f"; return; }; done; }
+
+# Steam's shortcuts (docs/options.md §10). Steam rewrites shortcuts.vdf when it exits: only
+# touched while Steam isn't running, else the person is told how to add Carry.
+steam_users() { ls -d "$HOME"/.local/share/Steam/userdata/[0-9]*/config "$HOME"/.steam/steam/userdata/[0-9]*/config 2>/dev/null | head -n 1; }
+steam_shortcut() {
+    [ -n "$(steam_users)" ] || return 0
+    helper=$(first "$here/packaging/steam_shortcut.py" "$here/steam_shortcut.py")
+    if [ -z "$helper" ] || ! command -v python3 >/dev/null 2>&1; then
+        return 0
+    fi
+    if pgrep -x steam >/dev/null 2>&1; then
+        [ "$1" = add ] && say "For Game Mode: in Steam, Add a Non-Steam Game, pick Carry, and set its launch options to --window."
+        return 0
+    fi
+    if [ "$1" = add ]; then
+        python3 "$helper" add "$bin/carry" "$icons/casa.mignon.carry.png" >/dev/null &&
+            say "Carry is in Steam's library too, for Game Mode."
+    else
+        python3 "$helper" remove >/dev/null || true
+    fi
+}
 
 if [ "${1:-}" = "--uninstall" ]; then
     systemctl --user disable --now carryd 2>/dev/null || true
@@ -29,6 +52,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$bin/carryd" "$bin/carry" "$units/carryd.service" "$autostart/carry-tray.desktop" \
         "$apps/casa.mignon.carry.desktop" "$icons/casa.mignon.carry.png"
     systemctl --user daemon-reload 2>/dev/null || true
+    steam_shortcut remove
     say "Carry is removed. Your settings stay in ~/.local/share/carry."
     exit 0
 fi
@@ -43,7 +67,6 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-first() { for f in "$@"; do [ -f "$f" ] && { printf '%s' "$f"; return; }; done; }
 [ -n "$carryd" ] || carryd=$(first "$here/carryd-x86_64" "$here/carryd" "$here/target/release/carryd")
 [ -n "$appimage" ] || appimage=$(first "$here"/Carry_*.AppImage "$here"/target/release/bundle/appimage/Carry_*.AppImage)
 [ -n "$carryd" ] || fail "carryd not found. Give it with --carryd FILE."
@@ -104,6 +127,7 @@ Icon=casa.mignon.carry
 Terminal=false
 Categories=Utility;
 DESKTOP
+    steam_shortcut add
     say "Carry is installed. Open it from the app menu."
 else
     say "Carry's service is installed. No AppImage found: give it with --appimage FILE."

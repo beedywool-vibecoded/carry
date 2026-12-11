@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// One game on Home: its icon and name, how it is doing (synced when, syncing, an error written for
+// One folder on Home: its icon and name, how it is doing (synced when, syncing, an error written for
 // people), its folder here and the other devices it is on. The whole card opens its page.
 import { computed } from 'vue';
 import Icon from '@beedywool/kit/components/Icon.vue';
@@ -22,6 +22,9 @@ const size = computed(() => `${x.value.files} ${x.value.files === 1 ? 'file' : '
             <h2>{{ x.name }}</h2>
             <ShapeLoader v-if="x.state === 'syncing'" small label="Syncing" class="end" />
             <Icon v-else-if="x.state === 'error'" name="error" class="end bad" />
+            <Icon v-else-if="x.locked" v-tip="'Locked'" name="lock" class="end muted" />
+            <Icon v-else-if="x.encrypted" v-tip="'Encrypted'" name="lock" :size="18" class="end muted" />
+            <Icon v-else-if="x.mode === 'send'" v-tip="'Send only'" name="upload" :size="18" class="end muted" />
         </div>
         <div :class="x.state === 'error' ? 'bad' : ''">{{ line }}</div>
         <div class="muted small path">{{ folderText(x.folder) }}</div>

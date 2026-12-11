@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="surface">#141218</color>
+    <color name="widget_bg">#211F26</color>
+    <color name="widget_text">#E6E0E9</color>
+    <color name="widget_dim">#CAC4D0</color>
+    <color name="widget_accent">#D0BCFF</color>
+    <color name="widget_on_accent">#381E72</color>
 </resources>

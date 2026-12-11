@@ -29,3 +29,21 @@ export function plan({ base, local, remote, now }) {
     }
     return out;
 }
+
+/**
+ * Send only (docs/options.md §2): what a device in `send` mode keeps of a plan. Dropped actions
+ * leave the base as it was, so the next run plans and drops them again.
+ */
+export function direct(actions, { mode = 'both', keepDeleted = true } = {}) {
+    if (mode !== 'send') return actions;
+    const out = [];
+    for (const a of actions) {
+        if (a.action === 'download' || a.action === 'deleteLocal') continue;
+        if (a.action === 'deleteRemote' && keepDeleted) continue;
+        out.push(a.action === 'keepLocal' ? { path: a.path, action: 'upload' } : a);
+    }
+    return out;
+}
+
+/** plan(), then direct() when the case says a mode */
+export const planFor = (c) => direct(plan(c), { mode: c.mode, keepDeleted: c.keepDeleted });

@@ -1,0 +1,54 @@
+{
+    "//": [
+        "docs/options.md §7. All binary values are hex. blobs: the plain file is `len` bytes where byte i = i % 251;",
+        "sealed with `prefix`; `blob` is the whole sealed file in hex when short, `sha256` always (of the sealed file)."
+    ],
+    "passphrase": "correct horse battery stäple",
+    "salt": "000102030405060708090a0b0c0d0e0f",
+    "iter": 1000,
+    "kek": "dbee29eaf43a4b98277f9000329d7af2a7637aefe3bf473b69c634e47fa978d0",
+    "key": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "wrapNonce": "c0c1c2c3c4c5c6c7c8c9cacb",
+    "wrapped": "c0c1c2c3c4c5c6c7c8c9cacbb1f0adadb7e2f6249bc9f7e3a274efa01c47fd22569c9988105c23e9bf981da14b6d45f629e7e211e36e17aa51d90433",
+    "contentKey": "9544203691d89e2ff6b28b8c1d7af36a1ecff97f6383936ad0445c610014f817",
+    "nameKey": "f64721c365eb77742842168d4d5ccb3277d4f6222480f34987c47864481f89bd",
+    "names": [
+        {
+            "path": "Pokemon Emerald.srm",
+            "stored": "73/7370b850ba75cec1958f1aa2e685adbccfbe4a91"
+        },
+        {
+            "path": "deep/in/a folder/Ünïcode ✓.sav",
+            "stored": "3c/3c674ed85ec75fccb8ed96bd3473783cf9628b03"
+        },
+        {
+            "path": "state.json",
+            "stored": "51/517ab02cb79a3e9cd087cbd14723c72722042061"
+        }
+    ],
+    "prefix": "d0d1d2d3d4d5d6d7",
+    "blobs": [
+        {
+            "len": 0,
+            "size": 28,
+            "sha256": "ab15612d255a4fb884b115951b209259c769bdd63d41e758c0f86b453268fb8e",
+            "blob": "43525931d0d1d2d3d4d5d6d73e87fa5b769d3fbc1dc890dcca1caf6f"
+        },
+        {
+            "len": 1,
+            "size": 29,
+            "sha256": "5f76977b7be9a516da0d1df57274f603adfd9b6325fce79e17be838f75d109f8",
+            "blob": "43525931d0d1d2d3d4d5d6d73e8f08cd4d80ff533c0f17fc5dce120995"
+        },
+        {
+            "len": 65536,
+            "size": 65564,
+            "sha256": "8810ca98d8a8508c5e16218623588c21c9100a54e7d372185f7079110ae89afe"
+        },
+        {
+            "len": 65537,
+            "size": 65581,
+            "sha256": "442c772934bcc951778e0570594fa9f8c9cef785b33c396dfc19eccaa30ed530"
+        }
+    ]
+}

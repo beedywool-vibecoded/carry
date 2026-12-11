@@ -1,17 +1,19 @@
 //! One run of one sync (docs/sync.md): read state.json, plan, do the file work, write state.json
 //! only if nobody wrote it meanwhile (else start again, at most 3 times), then the new base.
 
+use crate::crypto::FolderKey;
 use crate::error::{Code, Error, Result};
 use crate::glob::Skip;
 use crate::hash::HashWriter;
 use crate::ids::{random_id, version_id};
-use crate::merge::{Action, plan};
+use crate::layout::{Got, Layout};
+use crate::merge::{Action, Mode, direct, plan};
 use crate::model::{
-    FileEntry, Files, Reason, State, VersionEntry, file_path, safe_path, state_path, version_dir,
-    version_path,
+    ACTIVITY_MAX, ACTIVITY_PATHS, Activity, FileEntry, Files, Reason, State, VersionEntry,
+    safe_path, version_dir,
 };
 use crate::scan::{scan, stat, system_time};
-use crate::storage::{Storage, get_json, to_json};
+use crate::storage::Storage;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -39,12 +41,55 @@ pub struct Ctx<'a> {
     pub sync: &'a str,
     pub folder: &'a Path,
     pub device: &'a str,
+    /// The global patterns, the preset's and the person's (docs/options.md §3).
     pub skip: &'a Skip,
     pub keep_versions: u32,
     pub now: &'a (dyn Fn() -> i64 + Sync),
     /// What a long run says it does ("Syncing RetroArch saves").
     pub label: &'a str,
     pub progress: ProgressFn<'a>,
+    /// This device's direction (docs/options.md §2).
+    pub mode: Mode,
+    pub keep_deleted: bool,
+    /// Set for an encrypted sync (docs/options.md §7).
+    pub key: Option<&'a FolderKey>,
+    /// The last run may have been cut off between its uploads and its state.json write: before
+    /// replacing a file, check whether the storage already holds this very content.
+    pub recheck: bool,
+}
+
+impl<'a> Ctx<'a> {
+    /// A plain two-way run (the 0.1 behaviour); set the other fields after.
+    pub fn new(
+        storage: &'a dyn Storage,
+        sync: &'a str,
+        folder: &'a Path,
+        device: &'a str,
+        skip: &'a Skip,
+    ) -> Self {
+        Ctx {
+            storage,
+            sync,
+            folder,
+            device,
+            skip,
+            keep_versions: 10,
+            now: &crate::now_ms,
+            label: "Syncing",
+            progress: &|_| {},
+            mode: Mode::Both,
+            keep_deleted: true,
+            key: None,
+            recheck: false,
+        }
+    }
+
+    fn layout(&self) -> Layout<'a> {
+        Layout {
+            sync: self.sync,
+            key: self.key,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -59,10 +104,24 @@ pub struct Outcome {
     pub local_changes: usize,
     /// Files sent to the storage or removed from it.
     pub remote_changes: usize,
+    /// This device's copies kept as a `conflict` version (another device's copy won).
+    pub conflicts: usize,
+    /// Files written into the folder from the storage, and the devices that had sent them.
+    pub downloaded: usize,
+    pub downloaded_from: BTreeSet<String>,
+    /// state.json's version as this run left it (`Storage::version`), when known.
+    pub seen: Option<String>,
 }
 
-/// What an earlier attempt of the same run already did on the storage, so a retry after a
-/// conflicting state.json write doesn't move or send the same file twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Up,
+    Down,
+    Removed,
+}
+
+/// What an earlier attempt of the same run already did, so a retry after a conflicting state.json
+/// write doesn't move or send the same file twice, and the activity entry counts it once.
 #[derive(Default)]
 struct Memo {
     done: HashMap<String, (Action, Option<String>, Option<String>)>,
@@ -70,6 +129,11 @@ struct Memo {
     conflicts: BTreeMap<String, (String, u64)>,
     version: Option<String>,
     mismatch: bool,
+    /// what happened to each path so far (the activity entry)
+    changes: BTreeMap<String, Change>,
+    /// downloaded path → the device that had sent it
+    from: BTreeMap<String, String>,
+    attempts: usize,
 }
 
 pub fn run(ctx: &Ctx, base: &Files) -> Result<Outcome> {
@@ -79,6 +143,7 @@ pub fn run(ctx: &Ctx, base: &Files) -> Result<Outcome> {
             if let Some(out) = attempt(ctx, base, &mut memo)? {
                 return Ok(out);
             }
+            memo.attempts += 1;
         }
         Err(if memo.mismatch {
             Error::io(format!(
@@ -105,15 +170,28 @@ enum Fetch {
     Mismatch,
 }
 
+/// The entries the skip patterns leave in: a path a new pattern skips is left alone on the
+/// storage (not deleted, no longer synced).
+fn unskipped(files: &Files, skip: &Skip) -> Files {
+    files
+        .iter()
+        .filter(|(p, _)| !skip.matches(p))
+        .map(|(p, e)| (p.clone(), e.clone()))
+        .collect()
+}
+
 fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> {
-    let st_path = state_path(ctx.sync);
-    let local = scan(ctx.folder, ctx.skip, base)?;
-    let (state, tag) = match get_json::<State>(ctx.storage, &st_path)? {
+    let layout = ctx.layout();
+    let st_path = layout.state();
+    let base_view = unskipped(base, ctx.skip);
+    let local = scan(ctx.folder, ctx.skip, &base_view)?;
+    let (state, tag) = match layout.read_state(ctx.storage)? {
         Some((s, t)) => (s, Some(t)),
         None => (State::default(), None),
     };
     let now = (ctx.now)();
-    let steps = plan(base, &local, &state.files, now);
+    let planned = plan(&base_view, &local, &unskipped(&state.files, ctx.skip), now);
+    let steps = direct(planned.clone(), ctx.mode, ctx.keep_deleted);
     let vid = memo
         .version
         .get_or_insert_with(|| {
@@ -122,13 +200,19 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
             })
         })
         .clone();
+    let recheck = ctx.recheck || memo.attempts > 0;
 
     let mut st = state.clone();
     let mut versioned: Vec<(String, Reason, u64)> = Vec::new();
-    let mut keep_base: BTreeSet<String> = BTreeSet::new();
+    // dropped by send only: their base stays as it was (docs/options.md §2)
+    let mut keep_base: BTreeSet<String> = planned
+        .iter()
+        .filter(|p| !steps.iter().any(|s| s.path == p.path))
+        .map(|p| p.path.clone())
+        .collect();
     let mut waiting = false;
     let mut write_state = false;
-    let (mut local_changes, mut remote_changes) = (0, 0);
+    let (mut local_changes, mut remote_changes, mut conflicts) = (0, 0, 0);
     let total = steps
         .iter()
         .filter(|s| {
@@ -172,20 +256,23 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
             }
             Action::Upload => {
                 let l = l.expect("upload has a local file");
-                if let Some(r) = r {
+                let dst = layout.file(p);
+                // an earlier run cut off after this very upload: nothing to send or keep again
+                let there = !repeat && recheck && layout.holds(ctx.storage, &dst, &l.hash)?;
+                if let Some(r) = r
+                    && !there
+                {
                     // the storage may have lost the file: then there's nothing to keep
-                    let kept = repeat
-                        || ctx
-                            .storage
-                            .rename(&file_path(ctx.sync, p), &version_path(ctx.sync, &vid, p))?;
+                    let kept = repeat || ctx.storage.rename(&dst, &layout.version(&vid, p))?;
                     if kept {
                         versioned.push((p.clone(), Reason::Replaced, r.size));
                     }
                 }
-                if !repeat {
-                    ctx.storage.upload(&file_path(ctx.sync, p), &src)?;
+                if !repeat && !there {
+                    layout.upload(ctx.storage, &dst, &src, &l.hash)?;
                 }
                 memo.done.insert(p.clone(), key);
+                memo.changes.insert(p.clone(), Change::Up);
                 let mut e = l.clone();
                 e.by = ctx.device.to_string();
                 st.files.insert(p.clone(), e);
@@ -197,8 +284,9 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
                 let kept = repeat
                     || ctx
                         .storage
-                        .rename(&file_path(ctx.sync, p), &version_path(ctx.sync, &vid, p))?;
+                        .rename(&layout.file(p), &layout.version(&vid, p))?;
                 memo.done.insert(p.clone(), key);
+                memo.changes.insert(p.clone(), Change::Removed);
                 if kept {
                     versioned.push((p.clone(), Reason::Removed, r.size));
                 }
@@ -214,15 +302,20 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
                 if step.action == Action::KeepLocal {
                     let l = l.expect("keepLocal has a local file");
                     if !repeat {
-                        ctx.storage.upload(&version_path(ctx.sync, &vid, p), &src)?;
+                        layout.upload(ctx.storage, &layout.version(&vid, p), &src, &l.hash)?;
                     }
                     memo.done.insert(p.clone(), key);
                     memo.conflicts.insert(p.clone(), (r.hash.clone(), l.size));
                     versioned.push((p.clone(), Reason::Conflict, l.size));
                     write_state = true;
+                    conflicts += 1;
                 }
-                match fetch(ctx, p, r, l)? {
-                    Fetch::Done => local_changes += 1,
+                match fetch(ctx, &layout, p, r, l)? {
+                    Fetch::Done => {
+                        local_changes += 1;
+                        memo.changes.insert(p.clone(), Change::Down);
+                        memo.from.insert(p.clone(), r.by.clone());
+                    }
                     Fetch::LocalChanged => {
                         waiting = true;
                         keep_base.insert(p.clone());
@@ -241,6 +334,7 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
                         Err(e) => return Err(Error::local(&src, &e)),
                     }
                     remove_empty_parents(ctx.folder, &src);
+                    memo.changes.insert(p.clone(), Change::Removed);
                     local_changes += 1;
                 } else {
                     waiting = true;
@@ -263,7 +357,10 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
         }
     }
 
-    if write_state {
+    // a run that only brought files in still says so in the activity (docs/options.md §5)
+    let only_activity = !write_state && !memo.changes.is_empty();
+    let mut written = false;
+    if write_state || only_activity {
         let mut dropped = Vec::new();
         if !versioned.is_empty() {
             let all = |r: Reason| versioned.iter().all(|v| v.1 == r);
@@ -286,28 +383,71 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
             dropped = prune(&mut st, ctx.keep_versions, None);
             expire_tombstones(&mut st, now);
         }
-        st.rev = state.rev + 1;
-        if !ctx
-            .storage
-            .put_if(&st_path, &to_json(&st), tag.as_deref())?
-        {
-            return Ok(None);
+        if !memo.changes.is_empty() {
+            st.activity
+                .insert(0, activity(memo, ctx.device, now, conflicts));
+            st.activity.truncate(ACTIVITY_MAX);
         }
-        delete_versions(ctx.storage, ctx.sync, &dropped);
+        st.rev = state.rev + 1;
+        if layout.write_state(ctx.storage, &st, tag.as_deref())? {
+            written = true;
+            delete_versions(ctx.storage, ctx.sync, &dropped);
+        } else if write_state {
+            return Ok(None);
+        } else {
+            // only the activity entry was to be written: the files are in place, another
+            // device wrote meanwhile; the next run catches up with it
+            st = state.clone();
+        }
     }
 
+    let downloaded_from: BTreeSet<String> = memo.from.values().cloned().collect();
     Ok(Some(Outcome {
-        base: new_base(&st, &local, base, &keep_base),
+        base: new_base(&st, &local, base, &keep_base, ctx.skip),
         state: st,
         waiting,
         local_changes,
         remote_changes,
+        conflicts,
+        downloaded: memo.from.len(),
+        downloaded_from,
+        seen: if written {
+            // one cheap request, so the next light check doesn't take this run's own write for
+            // another device's
+            ctx.storage.version(&st_path).ok().flatten()
+        } else if only_activity {
+            None
+        } else {
+            tag.as_deref()
+                .map(|t| crate::storage::tag_version(t).to_string())
+        },
     }))
+}
+
+fn activity(memo: &Memo, device: &str, now: i64, conflicts: usize) -> Activity {
+    let count = |c: Change| memo.changes.values().filter(|&&x| x == c).count() as u32;
+    Activity {
+        at: now,
+        device: device.to_string(),
+        up: count(Change::Up),
+        down: count(Change::Down),
+        removed: count(Change::Removed),
+        conflicts: conflicts.max(memo.conflicts.len()) as u32,
+        // a BTreeMap's keys: already sorted
+        paths: memo.changes.keys().take(ACTIVITY_PATHS).cloned().collect(),
+        extra: Default::default(),
+    }
 }
 
 /// Writes the storage's file to a temporary name beside the target, checks its hash, then renames
 /// it over the target: a game never reads half a file.
-fn fetch(ctx: &Ctx, p: &str, r: &FileEntry, l: Option<&FileEntry>) -> Result<Fetch> {
+fn fetch(
+    ctx: &Ctx,
+    layout: &Layout,
+    p: &str,
+    r: &FileEntry,
+    l: Option<&FileEntry>,
+) -> Result<Fetch> {
     let target = ctx.folder.join(p);
     let before = l.map(|l| (l.size, l.modified));
     if stat(&target) != before {
@@ -319,7 +459,7 @@ fn fetch(ctx: &Ctx, p: &str, r: &FileEntry, l: Option<&FileEntry>) -> Result<Fet
     let result = (|| {
         let file = fs::File::create(&tmp).map_err(|e| Error::local(&tmp, &e))?;
         let mut w = HashWriter::new(BufWriter::new(file));
-        if !ctx.storage.download(&file_path(ctx.sync, p), &mut w)? {
+        if layout.download(ctx.storage, &layout.file(p), &mut w)? != Got::Done {
             return Ok(Fetch::Mismatch);
         }
         w.flush().map_err(|e| Error::local(&tmp, &e))?;
@@ -356,10 +496,10 @@ fn remove_empty_parents(root: &Path, file: &Path) {
 
 /// The base after a run: the storage's live entries, with this device's own size and time when the
 /// content is the same (so the next scan trusts the hash), except the paths left for later.
-fn new_base(st: &State, local: &Files, old: &Files, keep: &BTreeSet<String>) -> Files {
+fn new_base(st: &State, local: &Files, old: &Files, keep: &BTreeSet<String>, skip: &Skip) -> Files {
     let mut base = Files::new();
     for (p, e) in &st.files {
-        if e.deleted || keep.contains(p) {
+        if e.deleted || keep.contains(p) || skip.matches(p) {
             continue;
         }
         let mut b = FileEntry::new(e.hash.clone(), e.size, e.modified);

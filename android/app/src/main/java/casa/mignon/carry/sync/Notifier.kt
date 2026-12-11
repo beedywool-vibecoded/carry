@@ -16,6 +16,8 @@ import casa.mignon.carry.R
 object Notifier {
     private const val WATCH = "watch"
     private const val PROBLEMS = "problems"
+    private const val NEW = "new"
+    private const val CONFLICTS = "conflicts"
     const val WATCH_ID = 1
     private const val FAILED_ID = 2
 
@@ -30,7 +32,42 @@ object Notifier {
         nm.createNotificationChannel(
             NotificationChannel(PROBLEMS, context.getString(R.string.channel_problems), NotificationManager.IMPORTANCE_LOW),
         )
+        nm.createNotificationChannel(NotificationChannel(NEW, context.getString(R.string.channel_new), NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(
+            NotificationChannel(CONFLICTS, context.getString(R.string.channel_conflicts), NotificationManager.IMPORTANCE_LOW),
+        )
     }
+
+    /** Opens the app on the sync's page (web route /sync/<id>). */
+    private fun openSync(context: Context, id: String): PendingIntent = PendingIntent.getActivity(
+        context, id.hashCode(),
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.OPEN, "/sync/$id"),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun post(context: Context, channel: String, tag: String, title: String?, text: String, open: PendingIntent) {
+        if (!Engine.notificationsAccess()) return
+        channels(context)
+        val b = Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_carry_glyph)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+        if (title != null) b.setContentTitle(title)
+        // One per sync and kind: a newer run's replaces the last
+        context.getSystemService(NotificationManager::class.java).notify(tag, 0, b.build())
+    }
+
+    /** "Notify new files" (docs/options.md §4): background runs only. */
+    fun newFiles(context: Context, id: String, text: String) =
+        post(context, NEW, "new.$id", null, text, openSync(context, id))
+
+    /** A background run kept this device's copy as a conflict version (as Linux does). */
+    fun conflict(context: Context, id: String, name: String) =
+        post(context, CONFLICTS, "conflict.$id", "Carry kept both copies", "$name: the newer copy is in the folder. The other is in its versions.", openSync(context, id))
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0,

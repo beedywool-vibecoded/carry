@@ -29,7 +29,7 @@ const TABS = computed<SettingsTab[]>(() => [
 const set = (o: Partial<Settings>) => act(() => carry.setSettings(o));
 
 const WHEN: Option<When>[] = [
-    { value: 'change', label: 'When a file changes', hint: 'Right after it changes.' },
+    { value: 'change', label: 'When a file changes', hint: 'Right away, and when you pick up your device.' },
     { value: 'schedule', label: 'On a schedule', hint: 'Every so often.' },
     { value: 'manual', label: 'Only when I tap Sync now', hint: 'Nothing in the background.' },
 ];
@@ -58,6 +58,33 @@ const keep = computed({
     set: (v: string) => void set({ keepVersions: Number(v) }),
 });
 const wifiOnly = computed({ get: () => s.value.settings.wifiOnly, set: (v: boolean) => void set({ wifiOnly: v }) });
+const chargingOnly = computed({
+    get: () => s.value.settings.chargingOnly,
+    set: (v: boolean) => void set({ chargingOnly: v }),
+});
+const notifyNew = computed({ get: () => s.value.settings.notifyNew, set: (v: boolean) => void set({ notifyNew: v }) });
+// Waiting while a game is open needs Usage access on Android: turning it on asks for it
+const pause = computed({
+    get: () => s.value.settings.pauseWhilePlaying,
+    set: (v: boolean) => {
+        void set({ pauseWhilePlaying: v });
+        if (v && !s.value.access.usage) void carry.requestAccess({ kind: 'usage' }).catch(() => {});
+    },
+});
+const pauseHint = computed(() => {
+    if (!pause.value) return "Syncs a game's saves only once it's closed.";
+    return s.value.access.usage ? 'On for the games Carry knows.' : 'Allow usage access in Access.';
+});
+const SPEED: Option<string>[] = [
+    { value: '0', label: 'No limit' },
+    { value: '1024', label: '1 MB/s' },
+    { value: '5120', label: '5 MB/s' },
+    { value: '10240', label: '10 MB/s' },
+];
+const speed = computed({
+    get: () => String(s.value.settings.speedLimit),
+    set: (v: string) => void set({ speedLimit: Number(v) }),
+});
 
 // This device's name, as the other devices see it
 const nameOpen = ref(false);
@@ -87,7 +114,7 @@ async function disconnect() {
 
 const ACCESS: {
     kind: keyof Access;
-    icon: 'folderOpen' | 'bell' | 'battery';
+    icon: 'folderOpen' | 'bell' | 'battery' | 'game';
     label: string;
     on: string;
     off: string;
@@ -101,6 +128,7 @@ const ACCESS: {
         off: 'Needed to watch your folders in the background.',
     },
     { kind: 'battery', icon: 'battery', label: 'Background', on: 'On.', off: 'Battery saving may stop syncs.' },
+    { kind: 'usage', icon: 'game', label: 'Usage access', on: 'On.', off: 'Only for Wait while playing.' },
 ];
 </script>
 
@@ -116,14 +144,29 @@ const ACCESS: {
                 <M3Reveal :show="when === 'schedule'">
                     <M3Select v-model="every" :options="EVERY" label="How often" />
                 </M3Reveal>
-                <div v-if="android" class="linked">
+                <div class="linked">
                     <SwitchRow
+                        v-if="android"
                         v-model="wifiOnly"
                         label="Wi-Fi only"
                         :hint="wifiOnly ? 'Sync now still works on mobile data.' : 'Also on mobile data.'"
                         icon="wifi"
                     />
+                    <SwitchRow
+                        v-model="chargingOnly"
+                        label="Only while charging"
+                        :hint="chargingOnly ? 'Sync now still works anytime.' : 'Also on battery.'"
+                        icon="battery"
+                    />
+                    <SwitchRow v-model="pause" label="Wait while playing" :hint="pauseHint" icon="game" />
+                    <SwitchRow
+                        v-model="notifyNew"
+                        label="Tell me about new files"
+                        hint="When files come from another device."
+                        icon="bell"
+                    />
                 </div>
+                <M3Select v-model="speed" :options="SPEED" label="Speed limit" />
                 <M3Select v-model="keep" :options="KEEP" label="Versions to keep" />
                 <p class="muted small foot">Versions to keep is the same on all your devices.</p>
             </section>

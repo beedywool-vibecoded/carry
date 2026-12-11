@@ -1,134 +1,440 @@
 {
-    "//": "The merge's test cases (docs/sync.md, 'The merge'). Both native sides load this file and must give exactly `expect` for each case: the actions other than `none`, sorted by path. An entry is { hash, size, modified, deleted? }; `now` is the run's clock (ms). Actions: upload, download, deleteRemote, deleteLocal, keepLocal (implies the download that follows), adopt, wait (the local file changed less than 3 s before `now`: left for the next run).",
+    "//": [
+        "The merge's test cases (docs/sync.md, 'The merge'). Both native sides load this file and must give exactly `expect` for each case: the actions other than `none`, sorted by path. An entry is { hash, size, modified, deleted? }; `now` is the run's clock (ms). Actions: upload, download, deleteRemote, deleteLocal, keepLocal (implies the download that follows), adopt, wait (the local file changed less than 3 s before `now`: left for the next run).",
+        "A case may carry mode ('both' | 'send', default both) and keepDeleted (default true): the expected actions are then direct(plan(case)) (docs/options.md §2)."
+    ],
     "cases": [
         {
             "name": "nothing changed",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
             "expect": []
         },
         {
             "name": "changed here: upload",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "a2", "size": 1, "modified": 2000 } },
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "expect": [{ "path": "a.srm", "action": "upload" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "a2",
+                    "size": 1,
+                    "modified": 2000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "upload"
+                }
+            ]
         },
         {
             "name": "changed elsewhere: download",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "remote": { "a.srm": { "hash": "a3", "size": 1, "modified": 3000 } },
-            "expect": [{ "path": "a.srm", "action": "download" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "a3",
+                    "size": 1,
+                    "modified": 3000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "download"
+                }
+            ]
         },
         {
             "name": "new here: upload",
             "now": 1765400100000,
             "base": {},
-            "local": { "b.state": { "hash": "bb", "size": 2, "modified": 1000 } },
+            "local": {
+                "b.state": {
+                    "hash": "bb",
+                    "size": 2,
+                    "modified": 1000
+                }
+            },
             "remote": {},
-            "expect": [{ "path": "b.state", "action": "upload" }]
+            "expect": [
+                {
+                    "path": "b.state",
+                    "action": "upload"
+                }
+            ]
         },
         {
             "name": "new elsewhere: download",
             "now": 1765400100000,
             "base": {},
             "local": {},
-            "remote": { "b.state": { "hash": "bb", "size": 2, "modified": 1000 } },
-            "expect": [{ "path": "b.state", "action": "download" }]
+            "remote": {
+                "b.state": {
+                    "hash": "bb",
+                    "size": 2,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "b.state",
+                    "action": "download"
+                }
+            ]
         },
         {
             "name": "removed here: deleteRemote",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
             "local": {},
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "expect": [{ "path": "a.srm", "action": "deleteRemote" }]
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "deleteRemote"
+                }
+            ]
         },
         {
             "name": "removed elsewhere: deleteLocal",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 5000, "deleted": true } },
-            "expect": [{ "path": "a.srm", "action": "deleteLocal" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 5000,
+                    "deleted": true
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "deleteLocal"
+                }
+            ]
         },
         {
             "name": "both changed, here newer: upload",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "l1", "size": 1, "modified": 9000 } },
-            "remote": { "a.srm": { "hash": "r1", "size": 1, "modified": 8000 } },
-            "expect": [{ "path": "a.srm", "action": "upload" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "l1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "r1",
+                    "size": 1,
+                    "modified": 8000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "upload"
+                }
+            ]
         },
         {
             "name": "both changed, elsewhere newer: keep this copy as a version, download",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "l1", "size": 1, "modified": 8000 } },
-            "remote": { "a.srm": { "hash": "r1", "size": 1, "modified": 9000 } },
-            "expect": [{ "path": "a.srm", "action": "keepLocal" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "l1",
+                    "size": 1,
+                    "modified": 8000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "r1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "keepLocal"
+                }
+            ]
         },
         {
             "name": "both changed at the same time: the storage wins",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "l1", "size": 1, "modified": 9000 } },
-            "remote": { "a.srm": { "hash": "r1", "size": 1, "modified": 9000 } },
-            "expect": [{ "path": "a.srm", "action": "keepLocal" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "l1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "r1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "keepLocal"
+                }
+            ]
         },
         {
             "name": "both changed to the same content: adopt",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "same", "size": 1, "modified": 9000 } },
-            "remote": { "a.srm": { "hash": "same", "size": 1, "modified": 7000 } },
-            "expect": [{ "path": "a.srm", "action": "adopt" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "same",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "same",
+                    "size": 1,
+                    "modified": 7000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "adopt"
+                }
+            ]
         },
         {
             "name": "removed here, edited elsewhere: the edit wins",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
             "local": {},
-            "remote": { "a.srm": { "hash": "r1", "size": 1, "modified": 9000 } },
-            "expect": [{ "path": "a.srm", "action": "download" }]
+            "remote": {
+                "a.srm": {
+                    "hash": "r1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "download"
+                }
+            ]
         },
         {
             "name": "edited here, removed elsewhere: the edit wins",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "l1", "size": 1, "modified": 9000 } },
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 9500, "deleted": true } },
-            "expect": [{ "path": "a.srm", "action": "upload" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "l1",
+                    "size": 1,
+                    "modified": 9000
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 9500,
+                    "deleted": true
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "upload"
+                }
+            ]
         },
         {
             "name": "removed on both sides: adopt",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
             "local": {},
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 9500, "deleted": true } },
-            "expect": [{ "path": "a.srm", "action": "adopt" }]
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 9500,
+                    "deleted": true
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "adopt"
+                }
+            ]
         },
         {
             "name": "first run on a second device: one file each side, one on both",
             "now": 1765400100000,
             "base": {},
             "local": {
-                "here.srm": { "hash": "h1", "size": 1, "modified": 1000 },
-                "both.srm": { "hash": "l1", "size": 1, "modified": 1000 }
+                "here.srm": {
+                    "hash": "h1",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.srm": {
+                    "hash": "l1",
+                    "size": 1,
+                    "modified": 1000
+                }
             },
             "remote": {
-                "there.srm": { "hash": "t1", "size": 1, "modified": 1000 },
-                "both.srm": { "hash": "r1", "size": 1, "modified": 2000 }
+                "there.srm": {
+                    "hash": "t1",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.srm": {
+                    "hash": "r1",
+                    "size": 1,
+                    "modified": 2000
+                }
             },
             "expect": [
-                { "path": "both.srm", "action": "keepLocal" },
-                { "path": "here.srm", "action": "upload" },
-                { "path": "there.srm", "action": "download" }
+                {
+                    "path": "both.srm",
+                    "action": "keepLocal"
+                },
+                {
+                    "path": "here.srm",
+                    "action": "upload"
+                },
+                {
+                    "path": "there.srm",
+                    "action": "download"
+                }
             ]
         },
         {
@@ -136,40 +442,378 @@
             "now": 1765400100000,
             "base": {},
             "local": {},
-            "remote": { "gone.srm": { "hash": "gg", "size": 1, "modified": 1000, "deleted": true } },
+            "remote": {
+                "gone.srm": {
+                    "hash": "gg",
+                    "size": 1,
+                    "modified": 1000,
+                    "deleted": true
+                }
+            },
             "expect": []
         },
         {
             "name": "a file still being written is left for later",
             "now": 1765400100000,
-            "base": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "local": { "a.srm": { "hash": "a2", "size": 1, "modified": 1765400098500 } },
-            "remote": { "a.srm": { "hash": "aa", "size": 1, "modified": 1000 } },
-            "expect": [{ "path": "a.srm", "action": "wait" }]
+            "base": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "a.srm": {
+                    "hash": "a2",
+                    "size": 1,
+                    "modified": 1765400098500
+                }
+            },
+            "remote": {
+                "a.srm": {
+                    "hash": "aa",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "wait"
+                }
+            ]
         },
         {
             "name": "a fresh file 3 s old or more syncs",
             "now": 1765400100000,
             "base": {},
-            "local": { "a.srm": { "hash": "a2", "size": 1, "modified": 1765400097000 } },
+            "local": {
+                "a.srm": {
+                    "hash": "a2",
+                    "size": 1,
+                    "modified": 1765400097000
+                }
+            },
             "remote": {},
-            "expect": [{ "path": "a.srm", "action": "upload" }]
+            "expect": [
+                {
+                    "path": "a.srm",
+                    "action": "upload"
+                }
+            ]
         },
         {
             "name": "paths are sorted byte-wise",
             "now": 1765400100000,
             "base": {},
             "local": {
-                "b/x": { "hash": "1", "size": 1, "modified": 1000 },
-                "B/x": { "hash": "2", "size": 1, "modified": 1000 },
-                "a": { "hash": "3", "size": 1, "modified": 1000 }
+                "b/x": {
+                    "hash": "1",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "B/x": {
+                    "hash": "2",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "a": {
+                    "hash": "3",
+                    "size": 1,
+                    "modified": 1000
+                }
             },
             "remote": {},
             "expect": [
-                { "path": "B/x", "action": "upload" },
-                { "path": "a", "action": "upload" },
-                { "path": "b/x", "action": "upload" }
+                {
+                    "path": "B/x",
+                    "action": "upload"
+                },
+                {
+                    "path": "a",
+                    "action": "upload"
+                },
+                {
+                    "path": "b/x",
+                    "action": "upload"
+                }
             ]
+        },
+        {
+            "name": "send only, keep deleted: uploads, a conflict is won here, nothing comes down, nothing is removed",
+            "now": 1765400100000,
+            "base": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b2",
+                    "size": 1,
+                    "modified": 5000
+                },
+                "new.jpg": {
+                    "hash": "n",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t2",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b3",
+                    "size": 1,
+                    "modified": 9000
+                },
+                "other.jpg": {
+                    "hash": "o",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "both.txt",
+                    "action": "upload"
+                },
+                {
+                    "path": "new.jpg",
+                    "action": "upload"
+                }
+            ],
+            "mode": "send",
+            "keepDeleted": true
+        },
+        {
+            "name": "send only, deletions follow: a file deleted here is removed from the storage too",
+            "now": 1765400100000,
+            "base": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b2",
+                    "size": 1,
+                    "modified": 5000
+                },
+                "new.jpg": {
+                    "hash": "n",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t2",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b3",
+                    "size": 1,
+                    "modified": 9000
+                },
+                "other.jpg": {
+                    "hash": "o",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "both.txt",
+                    "action": "upload"
+                },
+                {
+                    "path": "gone.jpg",
+                    "action": "deleteRemote"
+                },
+                {
+                    "path": "new.jpg",
+                    "action": "upload"
+                }
+            ],
+            "mode": "send",
+            "keepDeleted": false
+        },
+        {
+            "name": "both ways: the same situation for comparison",
+            "now": 1765400100000,
+            "base": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "local": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b2",
+                    "size": 1,
+                    "modified": 5000
+                },
+                "new.jpg": {
+                    "hash": "n",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "remote": {
+                "keep.jpg": {
+                    "hash": "k",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "gone.jpg": {
+                    "hash": "g",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "theirs.txt": {
+                    "hash": "t2",
+                    "size": 1,
+                    "modified": 1000
+                },
+                "both.txt": {
+                    "hash": "b3",
+                    "size": 1,
+                    "modified": 9000
+                },
+                "other.jpg": {
+                    "hash": "o",
+                    "size": 1,
+                    "modified": 1000
+                }
+            },
+            "expect": [
+                {
+                    "path": "both.txt",
+                    "action": "keepLocal"
+                },
+                {
+                    "path": "gone.jpg",
+                    "action": "deleteRemote"
+                },
+                {
+                    "path": "new.jpg",
+                    "action": "upload"
+                },
+                {
+                    "path": "other.jpg",
+                    "action": "download"
+                },
+                {
+                    "path": "theirs.txt",
+                    "action": "download"
+                }
+            ],
+            "mode": "both"
         }
     ]
 }

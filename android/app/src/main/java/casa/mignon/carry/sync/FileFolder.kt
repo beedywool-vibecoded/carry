@@ -37,7 +37,7 @@ class FileFolder(
                 val rel = if (prefix.isEmpty()) f.name else "$prefix/${f.name}"
                 if (Files.isSymbolicLink(f.toPath())) continue
                 if (f.isDirectory) {
-                    walk(f, rel)
+                    if (!skip.skipsFolder(rel)) walk(f, rel)
                 } else if (f.isFile && SafePath.ok(rel) && !skip.skips(rel)) {
                     val size = f.length()
                     val modified = f.lastModified()

@@ -5,7 +5,10 @@ import android.os.Build
 import android.provider.Settings
 import casa.mignon.carry.core.FileEntry
 import casa.mignon.carry.core.Ids
+import casa.mignon.carry.core.Journal
 import casa.mignon.carry.core.Library
+import casa.mignon.carry.core.Mode
+import casa.mignon.carry.core.SyncOptions
 import casa.mignon.carry.storage.NextcloudAccount
 import casa.mignon.carry.storage.StorageKind
 import org.json.JSONObject
@@ -19,21 +22,40 @@ data class LocalSync(
     val waiting: Boolean = false,
     val files: Int = 0,
     val size: Long = 0,
+    /** state.json's version (Storage.version) right after this device's last run: the light check's reference */
+    val seen: String = "",
+    /** docs/options.md §2: this device's part, never shared */
+    val mode: Mode = Mode.BOTH,
+    val keepDeleted: Boolean = true,
 ) {
+    val options get() = SyncOptions(mode, keepDeleted)
+
     fun toJson(): JSONObject = JSONObject()
         .put("folder", folder ?: JSONObject.NULL).put("lastSync", lastSync).put("error", error)
-        .put("waiting", waiting).put("files", files).put("size", size)
+        .put("waiting", waiting).put("files", files).put("size", size).put("seen", seen)
+        .put("mode", mode.id).put("keepDeleted", keepDeleted)
 
     companion object {
         fun parse(o: JSONObject) = LocalSync(
             if (o.isNull("folder")) null else o.optString("folder"),
-            o.optLong("lastSync"), o.optString("error"), o.optBoolean("waiting"), o.optInt("files"), o.optLong("size"),
+            o.optLong("lastSync"), o.optString("error"), o.optBoolean("waiting"), o.optInt("files"), o.optLong("size"), o.optString("seen"),
+            Mode.of(o.optString("mode")), o.optBoolean("keepDeleted", true),
         )
     }
 }
 
 /** bridge.ts `Settings` minus keepVersions (shared, in carry.json). */
-data class LocalSettings(val whenMode: String = "change", val every: Int = 60, val wifiOnly: Boolean = true)
+data class LocalSettings(
+    val whenMode: String = "change",
+    val every: Int = 60,
+    val wifiOnly: Boolean = true,
+    /** docs/options.md §4 */
+    val chargingOnly: Boolean = false,
+    val pauseWhilePlaying: Boolean = false,
+    val notifyNew: Boolean = false,
+    /** KB/s, 0 for none */
+    val speedLimit: Int = 0,
+)
 
 /**
  * What Carry keeps on this phone: its id and name, the storage it uses, the settings, the last
@@ -80,6 +102,33 @@ class Local(private val context: Context) {
         prefs.edit().remove("storage.kind").remove("storage.account").remove("nc.server").remove("nc.login").remove("library").apply()
         secrets.put("nc.password", null)
         basesDir.deleteRecursively()
+        journalsDir.deleteRecursively()
+    }
+
+    // ---- Folder keys of encrypted syncs (wrapped by the Keystore key, like the app password) ----
+
+    fun key(id: String): ByteArray? = secrets.get("key.$id")?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+
+    fun setKey(id: String, k: ByteArray?) = secrets.put("key.$id", k?.let { java.util.Base64.getEncoder().encodeToString(it) })
+
+    // ---- Run journals (core/Journal.kt): one file of JSON lines per sync ----
+
+    private val journalsDir = File(context.filesDir, "journals")
+
+    fun journal(id: String): Journal = object : Journal {
+        private val f = File(journalsDir, "$id.jsonl")
+
+        override fun lines(): List<JSONObject> = if (!f.exists()) emptyList() else
+            f.readLines().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+
+        override fun append(line: JSONObject) {
+            journalsDir.mkdirs()
+            java.io.FileOutputStream(f, true).use { it.write((line.toString() + "\n").toByteArray()) }
+        }
+
+        override fun clear() {
+            f.delete()
+        }
     }
 
     // ---- Settings ----
@@ -89,9 +138,15 @@ class Local(private val context: Context) {
             prefs.getString("settings.when", "change") ?: "change",
             prefs.getInt("settings.every", 60),
             prefs.getBoolean("settings.wifiOnly", true),
+            prefs.getBoolean("settings.chargingOnly", false),
+            prefs.getBoolean("settings.pauseWhilePlaying", false),
+            prefs.getBoolean("settings.notifyNew", false),
+            prefs.getInt("settings.speedLimit", 0),
         )
         set(s) = prefs.edit().putString("settings.when", s.whenMode).putInt("settings.every", s.every)
-            .putBoolean("settings.wifiOnly", s.wifiOnly).apply()
+            .putBoolean("settings.wifiOnly", s.wifiOnly).putBoolean("settings.chargingOnly", s.chargingOnly)
+            .putBoolean("settings.pauseWhilePlaying", s.pauseWhilePlaying).putBoolean("settings.notifyNew", s.notifyNew)
+            .putInt("settings.speedLimit", s.speedLimit).apply()
 
     // ---- Library and syncs ----
 

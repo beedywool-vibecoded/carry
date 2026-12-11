@@ -18,6 +18,24 @@ struct Obj {
     data: Vec<u8>,
     version: u64,
     created: u64,
+    /// appProperties
+    props: Value,
+}
+
+/// Drive's rule: keys in `meta.appProperties` are set, null ones removed.
+fn set_props(o: &mut Obj, meta: &Value) {
+    if let Some(p) = meta["appProperties"].as_object() {
+        if !o.props.is_object() {
+            o.props = json!({});
+        }
+        for (k, v) in p {
+            if v.is_null() {
+                o.props.as_object_mut().unwrap().remove(k);
+            } else {
+                o.props[k] = v.clone();
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -49,8 +67,10 @@ impl Mock {
                 data,
                 version: 1,
                 created: n,
+                props: json!({}),
             },
         );
+        set_props(self.objs.get_mut(&id).unwrap(), meta);
         id
     }
     fn remove(&mut self, id: &str) {
@@ -181,6 +201,7 @@ fn handle(base: &str, m: &mut Mock, rq: &tiny_http::Request, body: Vec<u8>) -> A
                 let o = m.objs.get_mut(&id).unwrap();
                 o.data = body;
                 o.version += 1;
+                set_props(o, &meta);
                 id
             }
             None => m.create(&meta, body, false),
@@ -221,6 +242,7 @@ fn handle(base: &str, m: &mut Mock, rq: &tiny_http::Request, body: Vec<u8>) -> A
                 };
                 o.data = data;
                 o.version += 1;
+                set_props(o, &meta);
                 id
             }
             None => m.create(&meta, data, false),
@@ -273,7 +295,9 @@ fn handle(base: &str, m: &mut Mock, rq: &tiny_http::Request, body: Vec<u8>) -> A
             if q.get("alt").map(String::as_str) == Some("media") {
                 (200, o.data.clone(), Vec::new())
             } else {
-                json_ok(json!({ "version": o.version.to_string(), "trashed": false }))
+                json_ok(
+                    json!({ "version": o.version.to_string(), "trashed": false, "appProperties": o.props }),
+                )
             }
         }
         ("PATCH", [id]) => {
@@ -292,6 +316,7 @@ fn handle(base: &str, m: &mut Mock, rq: &tiny_http::Request, body: Vec<u8>) -> A
                 return status(404);
             };
             let new = m.create(&meta, o.data, false);
+            m.objs.get_mut(&new).unwrap().props = o.props;
             json_ok(json!({ "id": new }))
         }
         ("DELETE", [id]) => {
@@ -377,6 +402,7 @@ fn two_devices_through_drive() {
     let a = Drive::new(client(), ep.clone(), &account());
     let b = Drive::new(client(), ep, &account());
     common::two_devices(&a, &b);
+    common::encrypted(&a, &b, true);
     // one Carry folder at the root, made by the app
     let mock = m.lock().unwrap();
     let roots: Vec<_> = mock.objs.values().filter(|o| o.parent == "root").collect();
@@ -395,8 +421,23 @@ fn big_files_go_through_a_resumable_session() {
     let src = dir.path().join("big.bin");
     let data: Vec<u8> = (0..6 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&src, &data).unwrap();
-    d.upload("syncs/x/files/big.bin", &src).unwrap();
-    d.upload("syncs/x/files/big.bin", &src).unwrap();
+    d.upload("syncs/x/files/big.bin", &src, Some("SHA256:aa"))
+        .unwrap();
+    assert_eq!(
+        d.mark("syncs/x/files/big.bin").unwrap().as_deref(),
+        Some("SHA256:aa")
+    );
+    // limited to 4 MB/s: 6 MB takes more than a second (one second's burst, then the rest)
+    carry_core::throttle::set_limit(4 << 20);
+    let t = std::time::Instant::now();
+    d.upload("syncs/x/files/big.bin", &src, None).unwrap();
+    assert!(t.elapsed() >= std::time::Duration::from_millis(400));
+    carry_core::throttle::set_limit(0);
+    assert_eq!(
+        d.mark("syncs/x/files/big.bin").unwrap(),
+        None,
+        "a new upload drops the old mark"
+    );
     assert_eq!(m.lock().unwrap().resumable, 2);
     let mut back = Vec::new();
     assert!(d.download("syncs/x/files/big.bin", &mut back).unwrap());

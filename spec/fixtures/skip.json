@@ -1,0 +1,31 @@
+{
+    "//": "docs/options.md §3: { patterns, path, skipped }. Paths are relative to the sync's root, files only.",
+    "cases": [
+        { "patterns": ["*.tmp"], "path": "a.tmp", "skipped": true },
+        { "patterns": ["*.tmp"], "path": "deep/in/b.tmp", "skipped": true },
+        { "patterns": ["*.tmp"], "path": "a.tmp.txt", "skipped": false },
+        { "patterns": ["Thumbs.db"], "path": "Photos/Thumbs.db", "skipped": true },
+        { "patterns": ["*.bak"], "path": "x.bak/save.srm", "skipped": false },
+        { "patterns": ["cache/"], "path": "cache/a.bin", "skipped": true },
+        { "patterns": ["cache/"], "path": "game/cache/deep/a.bin", "skipped": true },
+        { "patterns": ["cache/"], "path": "cache", "skipped": false },
+        { "patterns": ["cache/"], "path": "mycache/a.bin", "skipped": false },
+        { "patterns": [".git/"], "path": "notes/.git/HEAD", "skipped": true },
+        { "patterns": ["Backups/*.zip"], "path": "Backups/2025.zip", "skipped": true },
+        { "patterns": ["Backups/*.zip"], "path": "Backups/old/2025.zip", "skipped": false },
+        { "patterns": ["Backups/*.zip"], "path": "Other/Backups/2025.zip", "skipped": false },
+        { "patterns": ["Backups/**.zip"], "path": "Backups/old/2025.zip", "skipped": true },
+        { "patterns": ["**/*.log"], "path": "a.log", "skipped": true },
+        { "patterns": ["**/*.log"], "path": "x/y/a.log", "skipped": true },
+        { "patterns": [".obsidian/workspace*.json"], "path": ".obsidian/workspace-mobile.json", "skipped": true },
+        { "patterns": [".obsidian/workspace*.json"], "path": ".obsidian/app.json", "skipped": false },
+        { "patterns": ["Old/Stuff/"], "path": "Old/Stuff/a.txt", "skipped": true },
+        { "patterns": ["Old/Stuff/"], "path": "Keep/Old/Stuff/a.txt", "skipped": false },
+        { "patterns": ["save?.srm"], "path": "save1.srm", "skipped": true },
+        { "patterns": ["save?.srm"], "path": "save10.srm", "skipped": false },
+        { "patterns": ["  ", ""], "path": "a.txt", "skipped": false },
+        { "patterns": ["*.tmp", "cache/"], "path": "cache/x.txt", "skipped": true },
+        { "patterns": ["Émulation/*.sav"], "path": "Émulation/zelda.sav", "skipped": true },
+        { "patterns": ["a+b(1).txt"], "path": "a+b(1).txt", "skipped": true }
+    ]
+}

@@ -63,7 +63,8 @@ fn move_inner(
             let size = fs::metadata(&tmp)
                 .map_err(|e| Error::local(&tmp, &e))?
                 .len();
-            to.upload(p, &tmp)?;
+            // marks don't move: they only spare re-sending after a cut-off run
+            to.upload(p, &tmp, None)?;
             Ok(Some(size))
         })();
         let _ = fs::remove_file(&tmp);

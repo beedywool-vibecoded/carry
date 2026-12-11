@@ -2,12 +2,13 @@
 //! (an app password the person grants in the browser; never their own password).
 
 use crate::http::{
-    Agent, Body, Method, Request, Response, agent, decode, encode, encode_path, form, header,
-    parse_http_date, read_body, read_json, unreachable,
+    Agent, Body, Method, Request, Response, SendBody, agent, decode, encode, encode_path, form,
+    header, parse_http_date, read_body, read_json, unreachable,
 };
 use base64::Engine;
 use carry_core::model::StorageKind;
 use carry_core::storage::Storage;
+use carry_core::throttle::Limited;
 use carry_core::{Code, Error, Result};
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
@@ -295,7 +296,8 @@ impl Nextcloud {
                 // then 404 means the file itself isn't there
                 404 if !first => return Ok(false),
                 404 | 409 if first => {
-                    self.forget_dirs(Self::parent(to));
+                    // another device may have removed any folder above it: all cached folders go
+                    self.forget_dirs("");
                     self.mkdirs(Self::parent(to))?
                 }
                 _ => return check(&resp).map(|_| true),
@@ -328,11 +330,17 @@ impl Nextcloud {
             }
             let resp = match &body {
                 PutBody::Bytes(b) => self.send(req, b)?,
-                PutBody::File(src) => {
+                PutBody::File(src, mark) => {
+                    if let Some(m) = mark {
+                        // kept with the file (and through MOVE), never checked by Nextcloud
+                        req = req.header("OC-Checksum", *m);
+                    }
                     let file = std::fs::File::open(src).map_err(|e| Error::local(src, &e))?;
+                    let size = file.metadata().map_err(|e| Error::local(src, &e))?.len();
                     let req = req
                         .header("Authorization", &self.auth)
-                        .body(file)
+                        .header("Content-Length", size.to_string())
+                        .body(SendBody::from_owned_reader(Limited(file)))
                         .map_err(|e| Error::io(format!("Bad request: {e}.")))?;
                     self.agent.run(req).map_err(|e| unreachable(LABEL, &e))?
                 }
@@ -340,7 +348,8 @@ impl Nextcloud {
             let code = resp.status().as_u16();
             if (code == 409 || code == 404) && first {
                 // a missing folder above the file (Nextcloud says 404, the RFC says 409)
-                self.forget_dirs(Self::parent(path));
+                // another device may have removed any folder above it: all cached folders go
+                self.forget_dirs("");
                 self.mkdirs(Self::parent(path))?;
                 continue;
             }
@@ -355,7 +364,7 @@ impl Nextcloud {
 
     /// PROPFIND, depth 1: (path from `Carry/`, is a folder, size, etag), the folder itself left out.
     fn propfind(&self, dir: &str, depth: &str) -> Result<Option<Vec<DavEntry>>> {
-        const BODY: &[u8] = br#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>"#;
+        const BODY: &[u8] = br#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/><oc:checksums/></d:prop></d:propfind>"#;
         let req = self
             .request("PROPFIND", dir)
             .header("Depth", depth)
@@ -372,7 +381,8 @@ impl Nextcloud {
 
 enum PutBody<'a> {
     Bytes(&'a [u8]),
-    File(&'a Path),
+    /// a file from the disk, and its mark
+    File(&'a Path, Option<&'a str>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -381,6 +391,8 @@ pub struct DavEntry {
     pub dir: bool,
     pub size: u64,
     pub etag: String,
+    /// `oc:checksums`, space-separated `TYPE:value`
+    pub checksums: String,
 }
 
 /// Reads a WebDAV multistatus, keeping each response's path relative to `root_path`.
@@ -406,6 +418,7 @@ pub fn parse_multistatus(xml: &[u8], root_path: &str) -> Result<Vec<DavEntry>> {
                     dir: false,
                     size: 0,
                     etag: String::new(),
+                    checksums: String::new(),
                 });
             }
             Event::Start(e) => field = String::from_utf8_lossy(e.local_name().as_ref()).into(),
@@ -460,6 +473,12 @@ fn push_field(cur: Option<&mut DavEntry>, field: &str, text: &str) {
             "href" => c.path.push_str(text),
             "getcontentlength" => c.size = text.trim().parse().unwrap_or(c.size),
             "getetag" => c.etag.push_str(text),
+            "checksum" => {
+                if !c.checksums.is_empty() {
+                    c.checksums.push(' ');
+                }
+                c.checksums.push_str(text.trim());
+            }
             _ => {}
         }
     }
@@ -500,6 +519,15 @@ impl Storage for Nextcloud {
     /// size, so two writes in the same second can keep the same ETag and If-Match would let a
     /// stale write through. Every conditional write therefore sets the mtime (`X-OC-MTime`) past
     /// the one read with the tag: the ETag always changes.
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        // a depth-0 PROPFIND: the ETag without the content (docs/sync.md, "Catch-ups")
+        Ok(self
+            .propfind(path, "0")?
+            .and_then(|e| e.into_iter().next())
+            .filter(|e| !e.dir && !e.etag.is_empty())
+            .map(|e| e.etag.replace("-gzip\"", "\"")))
+    }
+
     fn put_if(&self, path: &str, data: &[u8], expected: Option<&str>) -> Result<bool> {
         let now = carry_core::now_ms() / 1000;
         let (cond, mtime) = match expected {
@@ -513,8 +541,23 @@ impl Storage for Nextcloud {
         Ok(self.put(path, PutBody::Bytes(data), Some(cond), Some(mtime))? != 412)
     }
 
-    fn upload(&self, path: &str, src: &Path) -> Result<()> {
-        self.put(path, PutBody::File(src), None, None).map(|_| ())
+    fn upload(&self, path: &str, src: &Path, mark: Option<&str>) -> Result<()> {
+        self.put(path, PutBody::File(src, mark), None, None)
+            .map(|_| ())
+    }
+
+    fn mark(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .propfind(path, "0")?
+            .and_then(|e| e.into_iter().next())
+            .filter(|e| !e.dir)
+            .and_then(|e| {
+                // the server may add its own (SHA1:… MD5:…): only Carry's kinds are marks
+                e.checksums
+                    .split_whitespace()
+                    .find(|c| c.starts_with("SHA256:") || c.starts_with("CARRY:"))
+                    .map(String::from)
+            }))
     }
 
     fn download(&self, path: &str, dst: &mut dyn Write) -> Result<bool> {
@@ -524,7 +567,7 @@ impl Storage for Nextcloud {
         }
         check(&resp)?;
         let mut reader = resp.body_mut().as_reader();
-        std::io::copy(&mut reader, dst).map_err(|e| {
+        std::io::copy(&mut reader, &mut Limited(dst)).map_err(|e| {
             eprintln!("carry: Nextcloud download {path}: {e}");
             Error::new(Code::Offline, "Nextcloud can't be reached.")
         })?;
