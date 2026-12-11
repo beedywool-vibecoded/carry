@@ -79,6 +79,8 @@ object Engine {
     private val waits = ConcurrentHashMap<String, String>()
     /** Syncs waiting for one of their preset's apps to close → those apps */
     private val playWaits = ConcurrentHashMap<String, List<String>>()
+    /** An automatic run was left for Wi-Fi ('wifiOnly' on mobile data): every folder says so */
+    @Volatile private var wifiWait = false
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private var playTask: ScheduledFuture<*>? = null
     /** One speed limit for every transfer together (Settings) */
@@ -210,6 +212,7 @@ object Engine {
     private fun waitingFor(id: String, l: LocalSync, locked: Boolean): String = when {
         l.folder == null -> ""
         locked -> "Waiting for the passphrase."
+        wifiWait && local.settings.wifiOnly -> "Waiting for Wi-Fi."
         waits[id] != null -> waits[id]!!
         l.waiting -> "Waiting for a file to be written."
         else -> ""
@@ -344,7 +347,13 @@ object Engine {
      */
     fun runBackground(checkNetwork: Boolean, only: Set<String>? = null, catchUp: Boolean = false): Boolean {
         if (local.storageKind == null) return true
-        if (checkNetwork && local.settings.wifiOnly && metered()) return false
+        if (checkNetwork && local.settings.wifiOnly && metered()) {
+            if (!wifiWait) {
+                wifiWait = true
+                emitStatus()
+            }
+            return false
+        }
         if (!hold()) {
             if (catchUp) gate.requeue()
             return true
@@ -425,6 +434,8 @@ object Engine {
      * games to close when the settings say so; Sync now never does.
      */
     private fun runSyncs(only: Set<String>?, automatic: Boolean): CarryException? {
+        // Any run that goes ahead (Sync now included) settles what waited for Wi-Fi
+        wifiWait = false
         val s = requireStorage()
         val lib = refreshLibrary(s)
         if (lib.moved != null) return null

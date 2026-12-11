@@ -65,6 +65,8 @@ longer synced). The cases are in `spec/fixtures/skip.json` (`{ patterns, path, s
   Linux: charging when any `/sys/class/power_supply/*` of type `Mains`/`USB` is `online`, or when
   there is no battery at all (a desktop); checked once a minute only while something waits.
   The waiting sync shows `waiting: "Waiting for the charger."`.
+- **Wi-Fi (Android, `wifiOnly`):** an automatic run left for Wi-Fi shows every folder as
+  `waiting: "Waiting for Wi-Fi."` until a run goes ahead (Wi-Fi back, Sync now).
 - **Playing:** a preset lists its apps: `"apps": { "android": ["org.ppsspp.ppsspp"], "linux":
 ["PPSSPPSDL", "ppsspp"] }` (Android packages; Linux process names, matched against
   `/proc/*/comm` and the basename of `/proc/*/exe`, Flatpak and AppImage included). Android needs

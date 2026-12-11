@@ -40,6 +40,11 @@ android {
         }
     }
     buildTypes {
+        // A test build installs next to the release one (its own id, Carry's data untouched)
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
         release {
             if (keystore) signingConfig signingConfigs.release
             // A lean APK: R8 shrinks the code, unused resources go

@@ -370,7 +370,15 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
                         <form class="add" @submit.prevent="addSkip">
                             <label class="tf grow">
                                 <span class="lbl">Add a pattern</span>
-                                <input v-model="pattern" placeholder="*.tmp or cache/" enterkeyhint="done" />
+                                <input
+                                    v-model="pattern"
+                                    placeholder="*.tmp or cache/"
+                                    enterkeyhint="done"
+                                    autocapitalize="off"
+                                    autocorrect="off"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                />
                             </label>
                             <button type="submit" class="btn btn-tonal st" :disabled="!pattern.trim()">Add</button>
                         </form>
