@@ -46,6 +46,14 @@ object DriveAuth {
     fun refused(e: Throwable): CarryException {
         Log.w("Carry", "Google Drive authorization failed", e)
         val code = (e as? ApiException)?.statusCode
+        // Code 8 with this status: no Android OAuth client matches this package and signing key
+        if (e.message.orEmpty().contains("UNREGISTERED_ON_API_CONSOLE")) {
+            return CarryException(
+                ErrorCode.AUTH,
+                "Google doesn't know this copy of Carry yet: its Android client needs this app's package and signing key.",
+                e,
+            )
+        }
         return when (code) {
             CommonStatusCodes.CANCELED, 12501 -> CarryException(ErrorCode.CANCELLED, "The sign-in was cancelled.", e)
             CommonStatusCodes.NETWORK_ERROR, CommonStatusCodes.TIMEOUT ->
