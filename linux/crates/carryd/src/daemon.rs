@@ -62,6 +62,8 @@ pub enum Msg {
     Run(Option<String>),
     /// A catch-up (docs/sync.md): Carry opened, back from sleep, network back.
     CatchUp(Why),
+    /// Carry opened with no folder here, or in 'manual': read the folders list only.
+    Look,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,7 +480,14 @@ impl Daemon {
                 }
             }
             "opened" => {
-                self.tell(Msg::CatchUp(Why::Opened));
+                // a device with no folder here (or in 'manual') catches up on nothing: it still needs
+                // the folders list, to show what the other devices added
+                let look = self.folders().is_empty() || self.settings().when == When::Manual;
+                self.tell(if look {
+                    Msg::Look
+                } else {
+                    Msg::CatchUp(Why::Opened)
+                });
                 Ok(json!({}))
             }
             "versions" => self.versions(arg(args, "id")?),
@@ -950,6 +959,11 @@ impl Daemon {
 
     /// The light check (docs/sync.md, "Catch-ups"): only state.json's version per sync; the syncs
     /// whose state.json changed since this device's last run.
+    /// The folders list only (carry.json): what other devices added or removed shows up here.
+    pub fn look(&self) -> Result<()> {
+        self.run_ids(Some(&[]), false).map(|_| ())
+    }
+
     pub fn changed_elsewhere(&self) -> Result<Vec<String>> {
         let Some(storage) = self.storage() else {
             return Ok(Vec::new());
@@ -1943,6 +1957,24 @@ mod tests {
         assert!(a.d.folders().is_empty());
         let st = a.d.handle("disconnect", &json!({})).unwrap();
         assert!(st["storage"].is_null() && st["moved"].is_null());
+    }
+
+    #[test]
+    fn a_device_with_no_folder_sees_what_the_others_added() {
+        let s = Arc::new(MemStorage::new(StorageKind::Nextcloud));
+        let a = device(&s, "Desk");
+        let b = device(&s, "Deck");
+        b.d.handle("syncNow", &json!({})).unwrap();
+        let fa = a.folder.path().to_str().unwrap();
+        a.d.handle(
+            "addSync",
+            &json!({ "name": "Saves", "preset": "", "folder": fa }),
+        )
+        .unwrap();
+        b.d.look().unwrap();
+        let st = b.d.handle("status", &json!({})).unwrap();
+        assert_eq!(st["syncs"][0]["name"], "Saves");
+        assert!(st["syncs"][0]["folder"].is_null());
     }
 
     #[test]

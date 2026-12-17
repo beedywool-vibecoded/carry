@@ -207,7 +207,9 @@ Chosen on each device (Settings → Sync), not shared:
 working, so nobody has to tap Sync now:
 
 - At start (boot, login, the service starting).
-- When Carry is opened or comes back to the front (the UI calls `opened`, bridge.md).
+- When Carry is opened or comes back to the front (the UI calls `opened`, bridge.md). A device with
+  no folder of its own, or in `manual`, only reads `carry.json` then (at most every 15 s), so the
+  folders the other devices added show up under "On your other devices".
 - Android: when the phone is unlocked (`ACTION_USER_PRESENT`), or when its screen turns on if it has
   no lock screen, and when the network comes back.
 - Linux: when the machine wakes from sleep (logind's `PrepareForSleep(false)`: the Steam Deck's

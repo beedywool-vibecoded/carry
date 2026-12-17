@@ -22,6 +22,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 const CATCH_UP_GAP: Duration = Duration::from_secs(60);
 /// After a wake-up the network often needs a few seconds: one more try then.
 const OFFLINE_RETRY: Duration = Duration::from_secs(10);
+/// Opening Carry again and again (focus) reads the folders list at most this often.
+const LOOK_GAP: Duration = Duration::from_secs(15);
 const AT_START: Duration = Duration::from_secs(5);
 
 fn watch(folders: &[String], tx: Sender<Msg>) -> Option<RecommendedWatcher> {
@@ -78,6 +80,7 @@ struct Plan {
     first_change: Option<Instant>,
     catch_up: Option<Instant>,
     last_catch_up: Option<Instant>,
+    last_look: Option<Instant>,
     retried: bool,
     /// `change`: the next light check; `schedule`: the next run
     timer: Option<Instant>,
@@ -169,6 +172,15 @@ pub fn run(daemon: Arc<Daemon>, tx: Sender<Msg>, rx: Receiver<Msg>) {
                     if at > now && when == When::Change {
                         plan.timer = Some(now);
                     }
+                }
+            }
+            Ok(Msg::Look) => {
+                if plan
+                    .last_look
+                    .is_none_or(|l| now.duration_since(l) >= LOOK_GAP)
+                {
+                    plan.last_look = Some(now);
+                    let _ = daemon.look();
                 }
             }
             Err(RecvTimeoutError::Timeout) => due(&daemon, &mut plan, when, now),

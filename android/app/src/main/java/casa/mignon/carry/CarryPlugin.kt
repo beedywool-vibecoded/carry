@@ -300,7 +300,7 @@ class CarryPlugin : Plugin() {
     @PluginMethod
     fun opened(call: PluginCall) {
         call.resolve()
-        Engine.executor.execute { Engine.catchUp() }
+        Engine.executor.execute { Engine.opened() }
     }
 
     @PluginMethod

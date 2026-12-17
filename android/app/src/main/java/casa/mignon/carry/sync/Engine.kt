@@ -60,6 +60,7 @@ object Engine {
     private const val PLAY_CHECK_S = 30L
     /** carry.json's `seen` is written at most this often (every device writing it each run would clash) */
     private const val SEEN_EVERY_MS = 3600_000L
+    private const val LOOK_MS = 15_000L
     /** A change the watcher sees this soon after Carry wrote that file is Carry's own */
     private val FATAL = setOf(ErrorCode.AUTH, ErrorCode.OFFLINE, ErrorCode.SPACE)
 
@@ -394,6 +395,32 @@ object Engine {
         if (!catchingUp()) return
         if (local.settings.wifiOnly && metered()) return
         if (gate.ask()) executor.execute { runBackground(checkNetwork = true, catchUp = true) } else lightCheck()
+    }
+
+    private var looked = 0L
+
+    /**
+     * Carry opened: a catch-up. A device with no folder here (or in 'manual') catches up on nothing,
+     * but it still needs the folders list, to show what the other devices added: carry.json only,
+     * at most every 15 s.
+     */
+    fun opened() {
+        if (catchingUp()) return catchUp()
+        if (local.storageKind == null || now() - looked < LOOK_MS) return
+        looked = now()
+        executor.execute {
+            if (!hold()) return@execute
+            try {
+                runCatching {
+                    val lib = refreshLibrary(requireStorage())
+                    if (lib.moved == null) {
+                        for (sync in lib.syncs) if (local.syncs()[sync.id]?.folder == null) runCatching { stats(sync) }
+                    }
+                }
+            } finally {
+                release()
+            }
+        }
     }
 
     /**
