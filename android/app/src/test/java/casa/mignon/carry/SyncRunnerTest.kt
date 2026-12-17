@@ -576,6 +576,59 @@ class SyncRunnerTest {
         assertTrue("cleared once state.json is written", journal.kept.isEmpty())
     }
 
+    /** Both have the old one; A's whole run happens inside b's, between its read of state.json and its file work. */
+    private fun race(aAge: Long, bAge: Long, bWrites: Boolean = true): Pair<Device, Device> {
+        val a = Device("dA")
+        val b = Device("dB")
+        a.write("g.srm", "old one")
+        a.run()
+        clock += 60_000
+        b.run()
+        clock += 600_000
+        a.write("g.srm", "from A", aAge)
+        if (bWrites) b.write("g.srm", "B", bAge) else File(b.dir, "g.srm").delete()
+        storage.beforeMove = { a.run() }
+        clock += 1000
+        b.run()
+        clock += 60_000
+        a.run()
+        b.run()
+        return a to b
+    }
+
+    /** What every listed version really holds, checked against the size it says. */
+    private fun versionTexts(): List<String> = state().versions.map { v ->
+        val texts = v.files.map { storage.text(Layout.versionFile(id, v.id, it))!! }
+        assertEquals(v.size, texts.sumOf { it.length.toLong() })
+        texts.single()
+    }
+
+    @Test
+    fun aRaceWonKeepsTheOtherCopyOnce() {
+        val (a, b) = race(aAge = 50_000, bAge = 20_000)
+        assertEquals("B", a.read("g.srm"))
+        assertEquals("B", b.read("g.srm"))
+        assertEquals("B", storage.text(Layout.file(id, "g.srm")))
+        assertEquals(listOf("old one", "from A"), versionTexts())
+    }
+
+    @Test
+    fun aRaceLostDownloadsTheOtherCopy() {
+        val (a, b) = race(aAge = 20_000, bAge = 50_000)
+        assertEquals("from A", a.read("g.srm"))
+        assertEquals("from A", b.read("g.srm"))
+        assertEquals("from A", storage.text(Layout.file(id, "g.srm")))
+        assertEquals(listOf("old one", "B"), versionTexts())
+    }
+
+    @Test
+    fun aDeletionRacingAnEditLoses() {
+        val (a, b) = race(aAge = 20_000, bAge = 0, bWrites = false)
+        assertEquals("from A", a.read("g.srm"))
+        assertEquals("from A", b.read("g.srm"))
+        assertEquals(listOf("old one"), versionTexts())
+    }
+
     @Test
     fun anEncryptedSyncRunsLikeAnyOther() {
         val key = Crypto.randomBytes(32)

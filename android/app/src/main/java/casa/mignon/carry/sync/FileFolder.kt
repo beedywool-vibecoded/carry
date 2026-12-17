@@ -25,7 +25,7 @@ import java.security.SecureRandom
 class FileFolder(
     val root: File,
     /** Told about each file Carry itself writes or removes (the watcher ignores those changes) */
-    private val touched: (File) -> Unit = {},
+    private val own: OwnWrites = OwnWrites(),
 ) : Folder {
     override fun scan(base: Map<String, FileEntry>, skip: Skip): Map<String, FileEntry> {
         val dir = root.canonicalFile
@@ -61,11 +61,14 @@ class FileFolder(
         val parent = target.parentFile!!
         if (!parent.isDirectory && !parent.mkdirs()) throw cantWrite()
         val tmp = File(parent, ".carry-${tmpName()}.tmp")
-        touched(target)
+        own.temp(tmp)
         val md = MessageDigest.getInstance("SHA-256")
         try {
             DigestOutputStream(tmp.outputStream().buffered(), md).use { body(it) }
             if (expected != null && Hex.of(md.digest()) != expected) throw HashMismatch()
+            // Dated before it takes its place: the watcher and the games only ever see it finished
+            tmp.setLastModified(modified)
+            own.leaves(target, Stamp.of(tmp), tmp)
             if (!tmp.renameTo(target)) {
                 // Some file systems (FAT on SD cards) won't rename over an existing file
                 target.delete()
@@ -81,12 +84,12 @@ class FileFolder(
             tmp.delete()
             throw e
         }
-        target.setLastModified(modified)
+        if (target.lastModified() != modified) target.setLastModified(modified)
     }
 
     override fun delete(path: String) {
         val f = fileOf(path)
-        touched(f)
+        own.leaves(f, Stamp.GONE)
         if (f.exists() && !f.delete()) throw cantWrite()
         // Folders emptied by the deletion go too: empty folders are not synced, so they'd stay forever
         var d = f.parentFile

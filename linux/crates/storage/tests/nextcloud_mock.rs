@@ -23,6 +23,8 @@ struct Dav {
     etag: u64,
     polls: u32,
     full: bool,
+    /// PUTs to refuse, as when another device sends the same file
+    refuse: u32,
 }
 
 fn decode(s: &str) -> String {
@@ -115,6 +117,10 @@ fn handle(base: &str, d: &mut Dav, rq: &tiny_http::Request, body: Vec<u8>) -> An
         "PUT" => {
             if d.full {
                 return ok(507);
+            }
+            if d.refuse > 0 {
+                d.refuse -= 1;
+                return ok(403);
             }
             if !d.dirs.contains(&parent(&p)) {
                 return ok(409);
@@ -318,6 +324,17 @@ fn errors_are_worded_for_people() {
     );
 
     let nc = Nextcloud::new(&account(&base));
+    // refused beside another device's upload of the same file: tried again, twice at most
+    dav.lock().unwrap().refuse = 2;
+    assert!(nc.put_if("busy.json", b"{}", None).unwrap());
+    // a write over what was read isn't: the file may have just changed, the run reads it again
+    let (_, tag) = nc.get("busy.json").unwrap().unwrap();
+    dav.lock().unwrap().refuse = 1;
+    assert!(!nc.put_if("busy.json", b"{ }", Some(&tag)).unwrap());
+    assert_eq!(nc.get("busy.json").unwrap().unwrap().0, b"{}");
+    dav.lock().unwrap().refuse = 3;
+    let e = nc.put_if("busy2.json", b"{}", None).unwrap_err();
+    assert_eq!(e.code, Code::Io);
     dav.lock().unwrap().full = true;
     let e = nc.put_if("carry.json", b"{}", None).unwrap_err();
     assert_eq!(e.code, Code::Space);

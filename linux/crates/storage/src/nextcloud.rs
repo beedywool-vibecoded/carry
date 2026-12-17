@@ -320,7 +320,9 @@ impl Nextcloud {
         cond: Option<(&str, &str)>,
         mtime: Option<i64>,
     ) -> Result<u16> {
-        for first in [true, false] {
+        let mut made_parents = false;
+        let mut refused = 0;
+        loop {
             let mut req = self.request("PUT", path);
             if let Some((k, v)) = cond {
                 req = req.header(k, v);
@@ -346,7 +348,19 @@ impl Nextcloud {
                 }
             };
             let code = resp.status().as_u16();
-            if (code == 409 || code == 404) && first {
+            if (code == 403 || code == 423) && refused < 2 {
+                // two devices sent this file in the same instant: Nextcloud refuses one of them, or
+                // both. The waits are random, or two devices refused together would meet again
+                refused += 1;
+                std::thread::sleep(refused_wait(refused));
+                if cond.is_some_and(|(k, _)| k == "If-Match") {
+                    // the other device may have just changed the file: it must be read again first
+                    return Ok(412);
+                }
+                continue;
+            }
+            if (code == 409 || code == 404) && !made_parents {
+                made_parents = true;
                 // a missing folder above the file (Nextcloud says 404, the RFC says 409)
                 // another device may have removed any folder above it: all cached folders go
                 self.forget_dirs("");
@@ -359,7 +373,6 @@ impl Nextcloud {
             check(&resp)?;
             return Ok(code);
         }
-        unreachable!("the loop returns")
     }
 
     /// PROPFIND, depth 1: (path from `Carry/`, is a folder, size, etag), the folder itself left out.
@@ -377,6 +390,13 @@ impl Nextcloud {
         let xml = read_body(&mut resp, LABEL)?;
         Ok(Some(parse_multistatus(&xml, &self.root_path)?))
     }
+}
+
+/// 0.4 to 0.8 s, then 0.8 to 1.2 s (std's hasher seeds are random: no crate for one wait).
+fn refused_wait(times: u64) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::hash::RandomState::new().build_hasher().finish() % 400;
+    std::time::Duration::from_millis(400 * times + random)
 }
 
 enum PutBody<'a> {

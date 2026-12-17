@@ -3,6 +3,9 @@ package casa.mignon.carry.core
 import casa.mignon.carry.storage.StaleException
 import casa.mignon.carry.storage.Storage
 import org.json.JSONObject
+import java.io.OutputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 
 /** What a finished run leaves: the new base to keep on this device, and what it saw and did. */
 data class RunResult(
@@ -87,6 +90,14 @@ class SyncRunner(
             journal.append(JSONObject().put("op", "keep").put("path", path).put("local", local))
         }
 
+        /** [path] left [v] again (see [settle]): as if this run had never touched it. */
+        fun forget(v: RunVersion, path: String) {
+            v.files.remove(path)
+            uploads.remove(path)
+            removes.remove(path)
+            journal.append(JSONObject().put("op", "back").put("v", v.id).put("path", path))
+        }
+
         /** What a cut run noted, read back. */
         fun load() {
             for (o in journal.lines()) {
@@ -100,6 +111,11 @@ class SyncRunner(
                     "upload" -> uploads[path] = o.optString("local") to (if (o.isNull("remote")) null else o.optString("remote"))
                     "remove" -> removes[path] = o.optString("remote")
                     "keep" -> kept[path] = o.optString("local")
+                    "back" -> {
+                        versions.firstOrNull { it.id == o.optString("v") }?.files?.remove(path)
+                        uploads.remove(path)
+                        removes.remove(path)
+                    }
                 }
             }
         }
@@ -128,8 +144,41 @@ class SyncRunner(
         throw CarryException(ErrorCode.IO, "Another device kept changing this sync. Try again.")
     }
 
+    private fun hash(path: String): String? {
+        val sha = MessageDigest.getInstance("SHA-256")
+        val found = storage.download(path, DigestOutputStream(Nowhere, sha))
+        return if (found) sha.digest().joinToString("") { "%02x".format(it) } else null
+    }
+
+    /**
+     * Another device finished its run in the middle of this one's file work, on the same path: the
+     * file this run moved into its version may be that device's new one, not the one state.json
+     * described then. It goes back to files/ (over this device's copy, still in the folder), and
+     * the merge starts from a storage that matches state.json again.
+     */
+    private fun settle(id: String, state: SyncState, memo: Memo) {
+        for (p in memo.uploads.keys + memo.removes.keys) {
+            val before = memo.uploads[p]?.second ?: memo.removes[p] ?: continue
+            val r = state.files[p]?.takeIf { it.live } ?: continue
+            if (r.hash == before) continue
+            val v = memo.versions.firstOrNull { v -> v.files[p]?.let { it.second != Reason.CONFLICT } == true } ?: continue
+            if (state.versions.any { it.id == v.id }) continue
+            val kept = Layout.versionFile(id, v.id, p)
+            val keptHash = hash(kept)
+            if (hash(Layout.file(id, p)) == r.hash) {
+                // Already the other device's file: only a version that is gone or the same is dropped
+                if (keptHash != null && keptHash != r.hash) continue
+                storage.delete(kept)
+                memo.forget(v, p)
+            } else if (keptHash == r.hash && storage.move(kept, Layout.file(id, p))) {
+                memo.forget(v, p)
+            }
+        }
+    }
+
     private fun attempt(id: String, folder: Folder, skip: Skip, base: Map<String, FileEntry>, memo: Memo): RunResult {
         val (state, token) = StateStore.readState(storage, id)
+        settle(id, state, memo)
         val remote = state.files.filterKeys { SafePath.ok(it) && !skip.skips(it) }
         val local = folder.scan(base, skip)
         val now = clock()
@@ -249,6 +298,12 @@ class SyncRunner(
             if (e.live && p !in newBase && p !in held && SafePath.ok(p) && !skip.skips(p)) newBase[p] = e
         }
         return RunResult(newBase, result, waiting, steps)
+    }
+
+    /** OutputStream.nullOutputStream() needs Android 13. */
+    private object Nowhere : OutputStream() {
+        override fun write(b: Int) = Unit
+        override fun write(b: ByteArray, off: Int, len: Int) = Unit
     }
 
     companion object {

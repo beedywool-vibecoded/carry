@@ -160,7 +160,8 @@ A sync's page has **Files**: what the storage holds now, or in a version. Bridge
 - **Quick Settings tile** "Carry": subtitle the home page's line ("Synced 4 min ago",
   "Syncing", "Waiting for the charger."), tap = Sync now (any network), long press opens the app.
 - **Home screen widget** (resizable, 2×1 up to 4×3): the app's name and mark, up to 4 syncs with
-  their state line, a Sync now button; tap a sync opens its page. Colors from the system's dynamic
+  their state line (with a clock time, "Synced at 18:24", true however late it's drawn), a Sync now
+  button; tap a sync opens its page. Colors from the system's dynamic
   colors (Material You), updated on every `status` change and at most every 30 minutes otherwise.
 
 ## 10. Steam Deck Game Mode

@@ -837,3 +837,112 @@ fn a_run_cut_off_after_its_uploads_doesnt_send_them_again() {
         );
     }
 }
+
+/// Plays another device's whole run right before this one moves a file away.
+struct Between<'a> {
+    inner: &'a MemStorage,
+    #[allow(clippy::type_complexity)]
+    then: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl Storage for Between<'_> {
+    fn kind(&self) -> StorageKind {
+        self.inner.kind()
+    }
+    fn get(&self, p: &str) -> carry_core::Result<Option<(Vec<u8>, String)>> {
+        self.inner.get(p)
+    }
+    fn version(&self, p: &str) -> carry_core::Result<Option<String>> {
+        self.inner.version(p)
+    }
+    fn put_if(&self, p: &str, d: &[u8], e: Option<&str>) -> carry_core::Result<bool> {
+        self.inner.put_if(p, d, e)
+    }
+    fn upload(&self, p: &str, src: &Path, mark: Option<&str>) -> carry_core::Result<()> {
+        self.inner.upload(p, src, mark)
+    }
+    fn mark(&self, p: &str) -> carry_core::Result<Option<String>> {
+        self.inner.mark(p)
+    }
+    fn download(&self, p: &str, w: &mut dyn std::io::Write) -> carry_core::Result<bool> {
+        self.inner.download(p, w)
+    }
+    fn rename(&self, a: &str, b: &str) -> carry_core::Result<bool> {
+        let then = self.then.lock().unwrap().take();
+        if let Some(f) = then {
+            f();
+        }
+        self.inner.rename(a, b)
+    }
+    fn copy(&self, a: &str, b: &str) -> carry_core::Result<bool> {
+        self.inner.copy(a, b)
+    }
+    fn delete(&self, p: &str) -> carry_core::Result<()> {
+        self.inner.delete(p)
+    }
+    fn list(&self, d: &str) -> carry_core::Result<Vec<(String, u64)>> {
+        self.inner.list(d)
+    }
+}
+
+/// A's whole run happens inside B's, between its read of state.json and its file work: whoever
+/// wins, both end up with the same file, and the other copy is in the versions, once.
+#[test]
+fn two_runs_on_the_same_file_at_the_same_moment() {
+    // (A's edit, B's edit or None for a deletion, the winner, what the versions hold)
+    #[allow(clippy::type_complexity)]
+    let cases: [(i64, Option<i64>, &[u8], &[&[u8]]); 3] = [
+        (T1 + 5000, Some(T1 + 9000), b"B", &[b"old one", b"from A"]),
+        (T1 + 9000, Some(T1 + 5000), b"from A", &[b"old one", b"B"]),
+        (T1 + 5000, None, b"from A", &[b"old one"]),
+    ];
+    for (at_a, at_b, wins, versions) in cases {
+        for encrypted in [false, true] {
+            let mem = MemStorage::new(StorageKind::Nextcloud);
+            let mut a = Device::new("deva");
+            let mut b = Device::new("devb");
+            a.key = encrypted.then(FolderKey::generate);
+            b.key = a.key.clone();
+            a.write("g.srm", b"old one", T1);
+            a.sync(&mem);
+            b.sync(&mem);
+            a.write("g.srm", b"from A", at_a);
+            match at_b {
+                Some(t) => b.write("g.srm", b"B", t),
+                None => fs::remove_file(b.path("g.srm")).unwrap(),
+            }
+            {
+                let a = &mut a;
+                let s = Between {
+                    inner: &mem,
+                    then: Mutex::new(Some(Box::new(|| {
+                        a.sync(&mem);
+                    }))),
+                };
+                b.sync(&s);
+            }
+            a.sync(&mem);
+            b.sync(&mem);
+            assert_eq!(a.read("g.srm").unwrap(), wins);
+            assert_eq!(b.read("g.srm").unwrap(), wins);
+            let layout = carry_core::layout::Layout {
+                sync: SYNC,
+                key: a.key.as_ref(),
+            };
+            let st = layout.read_state(&mem).unwrap().unwrap().0;
+            let held: Vec<Vec<u8>> = st
+                .versions
+                .iter()
+                .map(|v| {
+                    let mut out = Vec::new();
+                    let p = layout.version(&v.id, "g.srm");
+                    let got = layout.download(&mem, &p, &mut out).unwrap();
+                    assert_eq!(got, carry_core::layout::Got::Done);
+                    assert_eq!(v.size, Some(out.len() as u64));
+                    out
+                })
+                .collect();
+            assert_eq!(held, versions);
+        }
+    }
+}

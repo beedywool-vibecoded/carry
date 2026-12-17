@@ -23,13 +23,15 @@ kit release of its own.
 
 ## The contracts
 
-| File                             | What                                                                                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------ |
-| [docs/sync.md](docs/sync.md)     | The storage layout (carry.json, state.json, files/, versions/), the merge, versions, moves |
-| [docs/bridge.md](docs/bridge.md) | How the UI calls each native side (Capacitor plugin, Unix socket + Tauri command)          |
-| `web/src/lib/bridge.ts`          | Every shape the UI and both native sides exchange (`Status`, `SyncInfo`, `Version`…)       |
-| `spec/fixtures/merge.json`       | The merge's cases: Kotlin, Rust and `spec/merge.mjs` (the reference) must all pass them    |
-| `presets/presets.json`           | The known games and emulators, read by all three parts                                     |
+| File                                     | What                                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [docs/sync.md](docs/sync.md)             | The storage layout (carry.json, state.json, files/, versions/), the merge, versions, moves         |
+| [docs/options.md](docs/options.md)       | Per-folder and per-device options, presets format 2, encryption, files, tile and widget, Game Mode |
+| [docs/bridge.md](docs/bridge.md)         | How the UI calls each native side (Capacitor plugin, Unix socket + Tauri command)                  |
+| `web/src/lib/bridge.ts`                  | Every shape the UI and both native sides exchange (`Status`, `SyncInfo`, `Version`…)               |
+| `spec/fixtures/merge.json`               | The merge's cases: Kotlin, Rust and `spec/merge.mjs` (the reference) must all pass them            |
+| `spec/fixtures/skip.json`, `crypto.json` | The skip patterns' cases and the encryption's test vectors, same rule                              |
+| `presets/presets.json`                   | The known games and emulators, read by all three parts                                             |
 
 Change a rule in docs/ first, then the fixtures, then **both** native sides and the UI.
 

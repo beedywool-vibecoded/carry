@@ -128,6 +128,8 @@ struct Memo {
     /// keepLocal copies already sent: path → (remote hash then, size)
     conflicts: BTreeMap<String, (String, u64)>,
     version: Option<String>,
+    /// older copies set aside by `settle`, each in a version of its own
+    extra: Vec<VersionEntry>,
     mismatch: bool,
     /// what happened to each path so far (the activity entry)
     changes: BTreeMap<String, Change>,
@@ -180,6 +182,70 @@ fn unskipped(files: &Files, skip: &Skip) -> Files {
         .collect()
 }
 
+/// The hash and size of a file on the storage, `None` when it's missing or can't be opened.
+fn content(ctx: &Ctx, layout: &Layout, path: &str) -> Result<Option<(String, u64)>> {
+    let mut w = HashWriter::new(std::io::sink());
+    Ok(match layout.download(ctx.storage, path, &mut w)? {
+        Got::Done => {
+            let (_, hash, size) = w.finish();
+            Some((hash, size))
+        }
+        _ => None,
+    })
+}
+
+/// Another device finished its run in the middle of this one's file work, on the same path: the
+/// file this run moved into its version may be that device's new one, not the one state.json
+/// described then. It goes back to files/ (over this device's copy, still in the folder), and the
+/// merge starts from a storage that matches state.json again. An older copy found there instead
+/// gets a version of its own, so the next attempt can't overwrite it.
+fn settle(ctx: &Ctx, layout: &Layout, state: &State, vid: &str, memo: &mut Memo) -> Result<()> {
+    let moved: Vec<String> = memo
+        .done
+        .iter()
+        .filter(|(p, (action, before, _))| {
+            matches!(action, Action::Upload | Action::DeleteRemote)
+                && before.is_some()
+                && live(state.files.get(*p)).map(|e| &e.hash) != before.as_ref()
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    for p in moved {
+        let kept = layout.version(vid, &p);
+        if let Some((hash, size)) = content(ctx, layout, &kept)? {
+            let r = live(state.files.get(&p)).map(|e| e.hash.as_str());
+            if r == Some(hash.as_str()) {
+                let file = layout.file(&p);
+                if content(ctx, layout, &file)?.is_some_and(|c| c.0 == hash) {
+                    ctx.storage.delete(&kept)?;
+                } else {
+                    ctx.storage.rename(&kept, &file)?;
+                }
+            } else {
+                let now = (ctx.now)();
+                let id = version_id(now, ctx.device, |id| {
+                    id == vid
+                        || state.versions.iter().any(|v| v.id == id)
+                        || memo.extra.iter().any(|v| v.id == id)
+                });
+                if ctx.storage.rename(&kept, &layout.version(&id, &p))? {
+                    memo.extra.push(VersionEntry {
+                        id,
+                        at: now,
+                        by: ctx.device.to_string(),
+                        reason: Reason::Replaced,
+                        files: vec![p.clone()],
+                        size: Some(size),
+                        extra: Default::default(),
+                    });
+                }
+            }
+        }
+        memo.done.remove(&p);
+    }
+    Ok(())
+}
+
 fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> {
     let layout = ctx.layout();
     let st_path = layout.state();
@@ -201,6 +267,7 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
         })
         .clone();
     let recheck = ctx.recheck || memo.attempts > 0;
+    settle(ctx, &layout, &state, &vid, memo)?;
 
     let mut st = state.clone();
     let mut versioned: Vec<(String, Reason, u64)> = Vec::new();
@@ -211,7 +278,7 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
         .map(|p| p.path.clone())
         .collect();
     let mut waiting = false;
-    let mut write_state = false;
+    let mut write_state = !memo.extra.is_empty();
     let (mut local_changes, mut remote_changes, mut conflicts) = (0, 0, 0);
     let total = steps
         .iter()
@@ -362,6 +429,7 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
     let mut written = false;
     if write_state || only_activity {
         let mut dropped = Vec::new();
+        st.versions.extend(memo.extra.iter().cloned());
         if !versioned.is_empty() {
             let all = |r: Reason| versioned.iter().all(|v| v.1 == r);
             let reason = if all(Reason::Conflict) {
@@ -380,6 +448,8 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
                 size: Some(versioned.iter().map(|v| v.2).sum()),
                 extra: Default::default(),
             });
+        }
+        if !versioned.is_empty() || !memo.extra.is_empty() {
             dropped = prune(&mut st, ctx.keep_versions, None);
             expire_tombstones(&mut st, now);
         }

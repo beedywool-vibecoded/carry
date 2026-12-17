@@ -12,12 +12,17 @@ import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.view.View
 import android.widget.RemoteViews
 import casa.mignon.carry.MainActivity
 import casa.mignon.carry.R
 import casa.mignon.carry.core.HomeLine
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * The tile and the widget (docs/options.md §9): both show what the home page's line says, from
@@ -46,8 +51,19 @@ object Surfaces {
     /** One line per sync: its name and state, the home line of the whole. */
     data class Line(val id: String, val name: String, val text: String)
 
-    fun lines(status: JSONObject): List<Line> {
+    /** "at 18:24" (the phone's 12 or 24 h), "on 17 Dec" before today: stays true between two redraws */
+    private fun clock(context: Context, t: Long): String =
+        if (DateUtils.isToday(t)) "at " + DateFormat.getTimeFormat(context).format(Date(t))
+        else "on " + SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date(t))
+
+    private fun line(syncing: Boolean, waiting: String, error: Boolean, lastSync: Long, clock: Context?): String {
         val now = System.currentTimeMillis()
+        return if (clock == null) HomeLine.of(syncing, waiting, error, lastSync, now)
+        else HomeLine.of(syncing, waiting, error, lastSync, now) { clock(clock, it) }
+    }
+
+    /** With [clock], the time of the last sync is a clock time (the widget). */
+    fun lines(status: JSONObject, clock: Context? = null): List<Line> {
         val syncs = status.optJSONArray("syncs") ?: return emptyList()
         return (0 until syncs.length()).map { syncs.getJSONObject(it) }
             .filter { !it.isNull("folder") }
@@ -55,23 +71,23 @@ object Surfaces {
                 val st = s.optString("state")
                 Line(
                     s.optString("id"), s.optString("name"),
-                    HomeLine.of(st == "syncing", s.optString("waiting"), st == "error", s.optLong("lastSync"), now),
+                    line(st == "syncing", s.optString("waiting"), st == "error", s.optLong("lastSync"), clock),
                 )
             }
     }
 
-    fun home(status: JSONObject): String {
+    fun home(status: JSONObject, clock: Context? = null): String {
         if (status.isNull("storage")) return "Not connected."
         val syncs = status.optJSONArray("syncs")
         val all = (0 until (syncs?.length() ?: 0)).map { syncs!!.getJSONObject(it) }.filter { !it.isNull("folder") }
         if (all.isEmpty()) return "No folders yet."
         val waiting = all.map { it.optString("waiting") }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        return HomeLine.of(
+        return line(
             all.any { it.optString("state") == "syncing" } || status.optBoolean("busy"),
             waiting,
             all.any { it.optString("state") == "error" },
             all.minOf { it.optLong("lastSync") },
-            System.currentTimeMillis(),
+            clock,
         )
     }
 
@@ -158,14 +174,14 @@ class CarryWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val status = runCatching { Engine.status() }.getOrNull() ?: return
             val v = RemoteViews(context.packageName, R.layout.widget)
-            v.setTextViewText(R.id.home, Surfaces.home(status))
+            v.setTextViewText(R.id.home, Surfaces.home(status, context))
             v.setOnClickPendingIntent(R.id.header, Surfaces.open(context, null, 0))
             val now = PendingIntent.getBroadcast(
                 context, 1, Intent(context, CarryWidget::class.java).setAction(SYNC_NOW),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             v.setOnClickPendingIntent(R.id.sync_now, now)
-            val lines = Surfaces.lines(status).take(Surfaces.MAX_SYNCS)
+            val lines = Surfaces.lines(status, context).take(Surfaces.MAX_SYNCS)
             for (i in ROWS.indices) {
                 val l = lines.getOrNull(i)
                 if (l == null) {

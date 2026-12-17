@@ -70,6 +70,33 @@ class NextcloudTest {
     }
 
     @Test
+    fun anUploadRefusedBesideAnotherIsTriedAgain() {
+        enqueue(403)
+        enqueue(423)
+        enqueue(201)
+        nc.upload("a.srm", Source(3) { "abc".byteInputStream() })
+        repeat(3) { assertEquals("abc", server.takeRequest().body.readUtf8()) }
+        repeat(3) { enqueue(403) }
+        try {
+            nc.upload("a.srm", Source(3) { "abc".byteInputStream() })
+            fail()
+        } catch (e: CarryException) {
+            assertEquals(ErrorCode.IO, e.code)
+        }
+    }
+
+    @Test
+    fun aRefusedWriteOverWhatWasReadStartsAgain() {
+        enqueue(423)
+        try {
+            nc.writeText("state.json", "{}", "\"e1\"")
+            fail()
+        } catch (_: StaleException) {
+        }
+        assertEquals("never sent again as is", 1, server.requestCount)
+    }
+
+    @Test
     fun conditionalWritesUseEtags() {
         enqueue(200, """{"rev":1}""", "ETag" to "\"e1\"")
         val t = nc.readText("syncs/k/state.json")!!

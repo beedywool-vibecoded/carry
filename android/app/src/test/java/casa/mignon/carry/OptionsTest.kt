@@ -84,6 +84,8 @@ class OptionsTest {
         assertEquals("Synced 4 min ago", HomeLine.of(false, "", false, now - 4 * 60_000, now))
         assertEquals("Synced just now", HomeLine.of(false, "", false, now - 1000, now))
         assertEquals("Not synced yet.", HomeLine.of(false, "", false, 0, now))
+        assertEquals("Synced at 18:24", HomeLine.of(false, "", false, now, now) { "at 18:24" })
+        assertEquals("Not synced yet.", HomeLine.of(false, "", false, 0, now) { "at 18:24" })
     }
 
     @Test

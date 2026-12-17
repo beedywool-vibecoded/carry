@@ -120,9 +120,9 @@ No client id in the code: Play services matches the app by package name and sign
 2. OAuth consent screen (External), scopes `.../auth/drive.file`, `email`, `openid`. `drive.file`
    isn't a restricted scope, so no security review. While the app is in "Testing", add the test
    accounts.
-3. Two **Android** OAuth clients, package `casa.mignon.carry`, one per SHA-1:
-   - debug: `keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey`
-   - release (the BEACONSHIELD key): `keytool -list -v -keystore "$BEACONSHIELD_KEYSTORE" -alias "$BEACONSHIELD_KEY_ALIAS"`
+3. Two **Android** OAuth clients, one per build:
+   - debug, package `casa.mignon.carry.debug`: `keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey`
+   - release, package `casa.mignon.carry` (the BEACONSHIELD key): `keytool -list -v -keystore "$BEACONSHIELD_KEYSTORE" -alias "$BEACONSHIELD_KEY_ALIAS"`
 
 ## Build and test
 

@@ -5,6 +5,8 @@ import casa.mignon.carry.core.FileEntry
 import casa.mignon.carry.core.HashMismatch
 import casa.mignon.carry.core.Skip
 import casa.mignon.carry.sync.FileFolder
+import casa.mignon.carry.sync.OwnWrites
+import casa.mignon.carry.sync.Stamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,17 +54,39 @@ class FileFolderTest {
     }
 
     @Test
+    fun aSaveReportedUnderCarrysOldTempNameCounts() {
+        val dir = tempDir()
+        val own = OwnWrites()
+        val f = File(dir, "a.srm").apply { writeText("downloaded") }
+        val tmp = File(dir, ".carry-abcdefgh.tmp")
+        own.temp(tmp)
+        assertFalse("not in place yet, or never", own.foreign(tmp, true))
+        own.leaves(f, Stamp.of(f), tmp)
+        assertFalse("the rename's own echo", own.foreign(tmp, true))
+        assertFalse(own.foreign(tmp, false))
+        f.writeText("the game saved")
+        assertTrue(own.foreign(tmp, true))
+        assertTrue("from before Carry last started", own.foreign(File(dir, ".carry-zzzzzzzz.tmp"), true))
+        own.leaves(f, Stamp.GONE)
+        f.delete()
+        assertFalse("Carry's own deletion", own.foreign(f, false))
+    }
+
+    @Test
     fun writesThroughATempFileAndSetsTheTime() {
         val dir = tempDir()
-        val touched = ArrayList<File>()
-        val folder = FileFolder(dir) { touched += it }
+        val own = OwnWrites()
+        val folder = FileFolder(dir, own)
         val abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         folder.write("deep/new.srm", 1_234_000, abc) { it.write("abc".toByteArray()) }
         val f = File(dir, "deep/new.srm")
         assertEquals("abc", f.readText())
         assertEquals(1_234_000L, f.lastModified())
         assertEquals(listOf("new.srm"), f.parentFile.list()!!.toList())
-        assertEquals(listOf(f), touched)
+        assertFalse("Carry's own write", own.foreign(f, true))
+        f.writeText("saved right after")
+        assertTrue("a save right after it", own.foreign(f, true))
+        f.writeText("abc")
         // A failed download leaves the old file as it was
         try {
             folder.write("deep/new.srm", 5, null) { it.write("x".toByteArray()); throw java.io.IOException("cut") }

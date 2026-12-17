@@ -67,7 +67,11 @@ class MemoryStorage(override val kind: StorageKind = StorageKind.NEXTCLOUD) : St
     val uploads = ArrayList<String>()
     val moves = ArrayList<String>()
 
+    /** Plays another device's whole run right before this one moves a file away. */
+    var beforeMove: (() -> Unit)? = null
+
     override fun move(from: String, to: String): Boolean {
+        beforeMove?.let { beforeMove = null; it() }
         val b = files.remove(from) ?: return false
         moves += from
         files[to] = b

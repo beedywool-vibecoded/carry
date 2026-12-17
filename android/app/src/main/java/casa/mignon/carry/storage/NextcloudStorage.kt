@@ -15,6 +15,7 @@ import java.io.OutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.random.Random
 
 /**
  * Nextcloud over WebDAV: `remote.php/dav/files/<loginName>/Carry/`, the app password from Login Flow v2
@@ -27,7 +28,7 @@ class NextcloudStorage(
     private val loginName: String,
     appPassword: String,
     client: OkHttpClient = Http.client(),
-    sleep: (Long) -> Unit = { Thread.sleep(it) },
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : Storage {
     override val kind = StorageKind.NEXTCLOUD
@@ -83,7 +84,7 @@ class NextcloudStorage(
         // same size within a second could keep it, and a stale If-Match would then go through. A
         // modification time always ahead of the last one makes every write change the ETag.
         val mtime = maxOf(clock() / 1000, (mtimes[path] ?: 0L) + 1)
-        put(path) {
+        put(path, replaces = token != null) {
             val b = req(url(path)).put(bytes.toRequestBody(BINARY)).header("X-OC-MTime", mtime.toString())
             if (token == null) b.header("If-None-Match", "*") else b.header("If-Match", token)
             b.build()
@@ -91,19 +92,32 @@ class NextcloudStorage(
         mtimes[path] = mtime
     }
 
-    /** A PUT that makes the missing parent folders when the server says they're missing (409). */
-    private fun put(path: String, request: () -> Request) {
+    /**
+     * A PUT that makes the missing parent folders when the server says they're missing (409). When
+     * two devices send the same file in the same instant, Nextcloud refuses one (403, or 423 with
+     * file locking): that one is tried again a moment later. Not a write over a version it read
+     * ([replaces]): the other device may have just changed the file, so it must be read again first.
+     * The waits are random, or two devices refused together would meet again.
+     */
+    private fun put(path: String, replaces: Boolean = false, request: () -> Request) {
         var madeParents = false
+        var refused = 0
         while (true) {
             val code = http.call(request) { r ->
                 when {
                     r.isSuccessful -> 0
                     r.code == 412 -> throw StaleException()
                     (r.code == 409 || r.code == 404) && !madeParents -> r.code
+                    (r.code == 403 || r.code == 423) && refused < 2 -> r.code
                     else -> http.fail(r)
                 }
             }
             if (code == 0) return
+            if (code == 403 || code == 423) {
+                sleep(REFUSED_MS * ++refused + Random.nextLong(REFUSED_MS))
+                if (replaces) throw StaleException()
+                continue
+            }
             mkdirs(parentOf(path), fresh = true)
             madeParents = true
         }
@@ -200,6 +214,7 @@ class NextcloudStorage(
 
     companion object {
         private const val DAV = "DAV:"
+        private const val REFUSED_MS = 400L
         private val BINARY = "application/octet-stream".toMediaType()
         private val XML = "application/xml; charset=utf-8".toMediaType()
         private const val PROPFIND = """<?xml version="1.0" encoding="utf-8"?>

@@ -110,6 +110,14 @@ written to `.carry-<random>.tmp` beside its target, then renamed), `*.tmp`, `*.p
   `max(now, Last-Modified read + 1)` (seconds), and every GET sends `Accept-Encoding: identity`
   (Apache's mod_deflate adds `-gzip` to ETags). A run that starts again never moves or uploads the
   same file twice (it remembers what it already did).
+- **Two runs on the same file at the same moment**: the file a run moved into its version may be the
+  one the other device had just sent, not the one `state.json` described when it was read. So before
+  it starts again, a run looks at what it moved for every path whose entry changed meanwhile: if it
+  holds the entry's content, it goes back to `files/<path>` and the merge starts over from there.
+  Whoever wins, the other copy is in the versions, once.
+- Nextcloud refuses one of two uploads of the same file in the same instant (403, or 423 with file
+  locking): that upload is tried again, twice at most, after a random wait (0.4 s to 1.2 s). A refused
+  `If-Match` write is never sent again as it is: the run starts again from what is there now.
 - `versions`: newest last. `id` = `<UTC yyyymmddTHHMMSSZ>-<deviceId>`; one version per sync run that
   replaced or removed something. `reason`: `replaced` (newer files overwrote these), `removed`
   (deleted on a device), `conflict` (this device's copy lost a conflict: kept here instead of being

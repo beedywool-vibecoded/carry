@@ -143,9 +143,7 @@ class WatchService : Service() {
 
     private fun folders(): Set<String> = Engine.local.syncs().values.mapNotNull { it.folder }.toSet()
 
-    private fun changed(path: File, folderCreated: Boolean) {
-        val at = Engine.selfWrites[path.absolutePath]
-        if (at != null && System.currentTimeMillis() - at < Engine.SELF_WRITE_MS) return
+    private fun changed(folderCreated: Boolean) {
         handler.post {
             if (folderCreated) watch()
             handler.removeCallbacks(runSoon)
@@ -200,10 +198,12 @@ class WatchService : Service() {
 
     private fun observer(dir: File): FileObserver {
         val onEvent = { event: Int, name: String? ->
-            if (name != null && !name.startsWith(".carry-")) {
+            if (name != null) {
                 val type = event and FileObserver.ALL_EVENTS
                 val f = File(dir, name)
-                changed(f, type and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 && f.isDirectory)
+                if (Engine.ownWrites.foreign(f, type and FileObserver.CLOSE_WRITE != 0)) {
+                    changed(type and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 && f.isDirectory)
+                }
             }
         }
         return if (Build.VERSION.SDK_INT >= 29) {

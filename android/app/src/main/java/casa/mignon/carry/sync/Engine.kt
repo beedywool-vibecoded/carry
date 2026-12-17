@@ -61,7 +61,6 @@ object Engine {
     /** carry.json's `seen` is written at most this often (every device writing it each run would clash) */
     private const val SEEN_EVERY_MS = 3600_000L
     /** A change the watcher sees this soon after Carry wrote that file is Carry's own */
-    const val SELF_WRITE_MS = 30_000L
     private val FATAL = setOf(ErrorCode.AUTH, ErrorCode.OFFLINE, ErrorCode.SPACE)
 
     lateinit var app: Context
@@ -74,7 +73,8 @@ object Engine {
     @Volatile private var busy = false
     private var storage: Storage? = null
     private var storageKey: String? = null
-    val selfWrites = ConcurrentHashMap<String, Long>()
+    /** What Carry wrote in the synced folders (the watcher reacts to everything else) */
+    val ownWrites = OwnWrites()
     /** Why a sync waits now ("Waiting for the charger."), shown as SyncInfo.waiting */
     private val waits = ConcurrentHashMap<String, String>()
     /** Syncs waiting for one of their preset's apps to close → those apps */
@@ -343,7 +343,7 @@ object Engine {
     /**
      * The watcher's or the worker's run, a catch-up's too. False when it was left for later because
      * of 'wifiOnly' (the watcher runs again once on Wi-Fi). A failure posts one notification, except
-     * being offline, which fixes itself. [catchUp]: when the engine is busy after all, it is queued.
+     * being offline, which fixes itself. When the engine is busy, another run is queued behind it.
      */
     fun runBackground(checkNetwork: Boolean, only: Set<String>? = null, catchUp: Boolean = false): Boolean {
         if (local.storageKind == null) return true
@@ -355,7 +355,8 @@ object Engine {
             return false
         }
         if (!hold()) {
-            if (catchUp) gate.requeue()
+            // A change seen while a run is going (the run may have passed that file already) gets its own
+            if (catchUp || only == null) gate.requeue()
             return true
         }
         try {
@@ -481,8 +482,6 @@ object Engine {
                 if (c.code in FATAL) fatal = c
             }
         }
-        val cutoff = now() - SELF_WRITE_MS
-        selfWrites.values.removeIf { it < cutoff }
         return first
     }
 
@@ -510,8 +509,7 @@ object Engine {
                 options = l.options,
                 journal = local.journal(sync.id),
             )
-            val touched: (File) -> Unit = { selfWrites[it.absolutePath] = now() }
-            val r = runner.run(sync.id, FileFolder(File(l.folder!!), touched), skip, local.base(sync.id))
+            val r = runner.run(sync.id, FileFolder(File(l.folder!!), ownWrites), skip, local.base(sync.id))
             local.setBase(sync.id, r.base)
             val live = r.state.liveFiles()
             // What the light check compares with; unknown ("") means the next check runs it

@@ -25,12 +25,16 @@ object Playing {
 
 /** The home page's one line, also the tile's subtitle and the widget's (docs/options.md §9). */
 object HomeLine {
-    fun of(syncing: Boolean, waiting: String, error: Boolean, lastSync: Long, now: Long): String = when {
+    /** [at]: how to say the time of the last sync; the widget gives a clock time (it isn't redrawn every minute) */
+    fun of(
+        syncing: Boolean, waiting: String, error: Boolean, lastSync: Long, now: Long,
+        at: (Long) -> String = { ago(now - it) },
+    ): String = when {
         syncing -> "Syncing"
         error -> "Something needs you."
         waiting.isNotEmpty() -> waiting
         lastSync <= 0 -> "Not synced yet."
-        else -> "Synced " + ago(now - lastSync)
+        else -> "Synced " + at(lastSync)
     }
 
     fun ago(ms: Long): String {
