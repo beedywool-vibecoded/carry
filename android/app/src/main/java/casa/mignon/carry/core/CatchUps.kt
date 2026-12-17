@@ -40,6 +40,12 @@ class CatchUpGate(private val clock: () -> Long, private val gapMs: Long = GAP_M
         return true
     }
 
+    /** The run couldn't reach the storage: it doesn't count, the network coming back may try at once. */
+    @Synchronized
+    fun unreachable() {
+        last = Long.MIN_VALUE / 2
+    }
+
     /** A catch-up that was allowed found the engine busy after all: it waits for the run to end. */
     @Synchronized
     fun requeue() {

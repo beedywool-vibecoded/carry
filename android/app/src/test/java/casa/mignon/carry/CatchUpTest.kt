@@ -43,6 +43,18 @@ class CatchUpTest {
     }
 
     @Test
+    fun aRunThatReachedNothingDoesntCount() {
+        var now = 1_000_000L
+        val gate = CatchUpGate({ now })
+        assertTrue("unlocked, Wi-Fi not back yet", gate.ask())
+        gate.started()
+        gate.unreachable()
+        gate.ended()
+        now += 5_000
+        assertTrue("Wi-Fi back", gate.ask())
+    }
+
+    @Test
     fun aThrottledAskIsNotQueued() {
         assertTrue(gate.ask())
         gate.started()

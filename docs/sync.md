@@ -208,15 +208,19 @@ working, so nobody has to tap Sync now:
 
 - At start (boot, login, the service starting).
 - When Carry is opened or comes back to the front (the UI calls `opened`, bridge.md).
-- Android: when the phone is unlocked (`ACTION_USER_PRESENT`) and when the network comes back.
+- Android: when the phone is unlocked (`ACTION_USER_PRESENT`), or when its screen turns on if it has
+  no lock screen, and when the network comes back.
 - Linux: when the machine wakes from sleep (logind's `PrepareForSleep(false)`: the Steam Deck's
   usual way back) and when the network comes back.
 - A light check every 5 minutes: per sync, only `state.json`'s version is read (Drive: the
   file's `version`; Nextcloud: a depth-0 PROPFIND for its ETag). A full run only for the syncs
   whose `state.json` changed since this device's last run. Nothing is downloaded otherwise.
 
-A catch-up runs at most once a minute (the triggers often come together: unlock, network, open)
-and never while a run is going (one is queued instead). It is a normal run: it also uploads what
+A catch-up runs at most once a minute (the triggers often come together: unlock, network, open) and
+never while a run is going (one is queued instead). Asked again within that minute, a device does the
+light check right away, so a save another device just sent still comes before the game starts. One
+that couldn't reach the storage doesn't count: the network coming back tries at once (Android; Linux
+tries again a little later). A catch-up is a normal run: it also uploads what
 changed here. The 6-hourly run of earlier versions is replaced by these.
 
 Defaults: `when: change`, `every: 60`, `wifiOnly: true`, `keepVersions: 10`. `wifiOnly` is Android

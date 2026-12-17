@@ -1,5 +1,6 @@
 package casa.mignon.carry.sync
 
+import android.app.KeyguardManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -58,11 +59,14 @@ class WatchService : Service() {
         }
     }
 
-    /** ACTION_USER_PRESENT only reaches receivers registered at runtime */
+    /** ACTION_USER_PRESENT and ACTION_SCREEN_ON only reach receivers registered at runtime */
     private val unlocked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_USER_PRESENT -> Engine.catchUp()
+                // Without a lock screen (many handhelds) nothing is unlocked: the screen turning on counts
+                Intent.ACTION_SCREEN_ON ->
+                    if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) Engine.catchUp()
                 // 'chargingOnly': what waited for the charger goes now
                 Intent.ACTION_POWER_CONNECTED -> if (Engine.local.settings.chargingOnly) {
                     handler.removeCallbacks(runSoon)
@@ -77,7 +81,10 @@ class WatchService : Service() {
     override fun onCreate() {
         super.onCreate()
         Engine.init(this)
-        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_POWER_CONNECTED) }
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+        }
         ContextCompat.registerReceiver(this, unlocked, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         val cm = getSystemService(ConnectivityManager::class.java)
         network = object : ConnectivityManager.NetworkCallback() {

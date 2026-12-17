@@ -10,7 +10,8 @@ import casa.mignon.carry.MainActivity
 import casa.mignon.carry.R
 
 /**
- * Carry stays quiet: the watcher's silent notification (Android requires one) and one notification
+ * Carry stays quiet: the watcher's silent notification (Android requires one), one while files are
+ * downloading (so nobody starts a game on the old save), and one notification
  * when a background run failed, replaced by the next failure, gone after a run that works.
  */
 object Notifier {
@@ -18,8 +19,10 @@ object Notifier {
     private const val PROBLEMS = "problems"
     private const val NEW = "new"
     private const val CONFLICTS = "conflicts"
+    private const val DOWNLOADS = "downloads"
     const val WATCH_ID = 1
     private const val FAILED_ID = 2
+    private const val DOWNLOADS_ID = 3
 
     private fun channels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -32,11 +35,36 @@ object Notifier {
         nm.createNotificationChannel(
             NotificationChannel(PROBLEMS, context.getString(R.string.channel_problems), NotificationManager.IMPORTANCE_LOW),
         )
+        nm.createNotificationChannel(
+            NotificationChannel(DOWNLOADS, context.getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+            },
+        )
         nm.createNotificationChannel(NotificationChannel(NEW, context.getString(R.string.channel_new), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(
             NotificationChannel(CONFLICTS, context.getString(R.string.channel_conflicts), NotificationManager.IMPORTANCE_LOW),
         )
     }
+
+    /** While files come in (see [Downloads]): silent, with a progress bar. */
+    fun downloading(context: Context, name: String, done: Int, total: Int) {
+        if (!Engine.notificationsAccess()) return
+        channels(context)
+        val n = Notification.Builder(context, DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_carry_glyph)
+            .setContentTitle("Downloading $name")
+            .setContentText(if (total == 1) "1 file" else "${done + 1} of $total files")
+            // One file says nothing about how far it is
+            .setProgress(total, done, total == 1)
+            .setContentIntent(openApp(context))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(DOWNLOADS_ID, n)
+    }
+
+    fun downloaded(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(DOWNLOADS_ID)
 
     /** Opens the app on the sync's page (web route /sync/<id>). */
     private fun openSync(context: Context, id: String): PendingIntent = PendingIntent.getActivity(

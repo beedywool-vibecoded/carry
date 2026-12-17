@@ -75,6 +75,9 @@ longer synced). The cases are in `spec/fixtures/skip.json` (`{ patterns, path, s
   and the UI says so. While waiting: `waiting: "Waiting for PPSSPP to close."` (the preset's name);
   checked every 30 s, then a run right away once it closed. Not asked for by default: the switch
   asks for it.
+- **Downloading (Android, always on):** a silent notification with a progress bar while a run
+  downloads files ("Downloading RetroArch saves", "2 of 5 files"), at least 3 s, gone when it's
+  done. Nothing for a check that finds nothing, nor for files sent.
 - **New files notification:** titled "New files": "<sync name>: 3 new files from Steam Deck." ("1 new file" for one) (one device) or "…from
   your other devices." Grouped per run, Android channel "New files" (low importance), Linux
   org.freedesktop.Notifications. Never for Sync now (the person is looking).

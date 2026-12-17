@@ -31,7 +31,7 @@ toolchain, version from `web/package.json`, release signing from `BEACONSHIELD_*
 | `sync/Local.kt`, `Secrets.kt`                       | What stays on the phone (SharedPreferences `carry`, bases in `files/bases/<id>.json`, journals in `files/journals/<id>.jsonl`); the app password and folder keys wrapped by an Android Keystore key |
 | `sync/DriveAuth.kt`                                 | Play services' AuthorizationClient: the interactive grant (the plugin launches its PendingIntent) and silent tokens for background runs   |
 | `sync/WatchService.kt`, `SyncWorker.kt`             | `change`: foreground service with FileObservers (10 s debounce) and the catch-ups; `schedule`: WorkManager periodic job                   |
-| `sync/Triggers.kt`, `BootReceiver.kt`, `Notifier.kt` | Starts the watcher or the job for `when`; again at boot; the watcher's, failure, new files and conflict notifications                     |
+| `sync/Triggers.kt`, `BootReceiver.kt`, `Notifier.kt` | Starts the watcher or the job for `when`; again at boot; the watcher's, failure, new files and conflict notifications; `Downloads.kt`: the one shown while files download                     |
 | `CarryPlugin.kt`, `MainActivity.kt`                 | The bridge (every `CarryBridge` method, events `status`, `progress` and `open`); the WebView activity                                      |
 | `app/src/test/`                                     | JVM tests: merge fixtures, models, globs, presets, FileFolder, runs on an in-memory storage, Nextcloud and Drive against MockWebServer     |
 | `app/build.gradle`                                  | Version from `web/package.json`, `BEACONSHIELD_*` signing, R8; copies `../../presets/presets.json` into the APK's assets at build time     |
@@ -58,7 +58,7 @@ toolchain, version from `web/package.json`, release signing from `BEACONSHIELD_*
   runs once Wi-Fi comes back. Changes Carry itself made (downloads, deletions) are ignored for 30 s.
 - **Catch-ups** (docs/sync.md, "When a device syncs") bring other devices' changes without a local
   change: the plugin's `opened` (the UI starting or coming to the front; `change` and `schedule`),
-  and in `change` the watcher's start, `ACTION_USER_PRESENT` (registered at runtime: not delivered to
+  and in `change` the watcher's start, `ACTION_USER_PRESENT` and, without a lock screen, `ACTION_SCREEN_ON` (registered at runtime: not delivered to
   manifest receivers), the default network coming back (after a loss, or another network taking
   over) and a light check every 5 minutes. A catch-up is a normal run of every sync, at most once a
   minute (`CatchUpGate`), queued behind a run going on, skipped on mobile data with `wifiOnly`. The

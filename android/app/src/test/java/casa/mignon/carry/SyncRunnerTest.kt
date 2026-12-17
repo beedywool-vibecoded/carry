@@ -576,6 +576,24 @@ class SyncRunnerTest {
         assertTrue("cleared once state.json is written", journal.kept.isEmpty())
     }
 
+    @Test
+    fun onlyDownloadsAreAnnounced() {
+        val a = Device("dA")
+        val b = Device("dB")
+        val told = ArrayList<Pair<Int, Int>>()
+        fun run(d: Device) =
+            SyncRunner(storage, d.name, 10, { clock }, downloading = { n, of -> told += n to of }).run(id, d.folder, Skip(), d.base).also { d.base = it.base }
+        a.write("a.srm", "1")
+        a.write("b.srm", "2")
+        run(a)
+        assertTrue("sending says nothing", told.isEmpty())
+        clock += 60_000
+        run(b)
+        assertEquals(listOf(0 to 2, 1 to 2), told)
+        run(b)
+        assertEquals("nor does a check that finds nothing", 2, told.size)
+    }
+
     /** Both have the old one; A's whole run happens inside b's, between its read of state.json and its file work. */
     private fun race(aAge: Long, bAge: Long, bWrites: Boolean = true): Pair<Device, Device> {
         val a = Device("dA")

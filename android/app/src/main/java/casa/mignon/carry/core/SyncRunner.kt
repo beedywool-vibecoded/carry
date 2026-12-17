@@ -33,6 +33,8 @@ class SyncRunner(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Files done and to do, for the progress event of a big run */
     private val progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    /** Right before each file this run downloads: how many it already did, and has in all */
+    private val downloading: (done: Int, total: Int) -> Unit = { _, _ -> },
     private val options: SyncOptions = SyncOptions(),
     private val journal: Journal = MemoryJournal(),
 ) {
@@ -201,7 +203,11 @@ class SyncRunner(
             if (storage.move(Layout.file(id, path), Layout.versionFile(id, v.id, path))) memo.versioned(v, path, size, reason)
         }
 
+        val downloads = steps.count { it.action == Action.DOWNLOAD || it.action == Action.KEEP_LOCAL }
+        var downloaded = 0
+
         fun download(path: String, entry: FileEntry) {
+            downloading(downloaded++, downloads)
             try {
                 folder.write(path, entry.modified, entry.hash) { out ->
                     if (!storage.download(Layout.file(id, path), out)) throw Mismatch()

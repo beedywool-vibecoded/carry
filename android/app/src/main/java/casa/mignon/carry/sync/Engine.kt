@@ -367,7 +367,8 @@ object Engine {
             }
             when {
                 err == null -> Notifier.clear(app)
-                err.code != ErrorCode.OFFLINE -> Notifier.failed(app, err.message ?: "")
+                err.code == ErrorCode.OFFLINE -> gate.unreachable()
+                else -> Notifier.failed(app, err.message ?: "")
             }
         } finally {
             release()
@@ -386,12 +387,13 @@ object Engine {
     /**
      * Carry opened, the phone unlocked, the network back, the watcher started: a normal run of every
      * sync in the background, at most once a minute, queued behind a run going on, Wi-Fi only when
-     * 'wifiOnly'. Answers at once.
+     * 'wifiOnly'. Asked again within the minute, it's the light check: what another device just
+     * sent still comes right away. Answers at once.
      */
     fun catchUp() {
         if (!catchingUp()) return
         if (local.settings.wifiOnly && metered()) return
-        if (gate.ask()) executor.execute { runBackground(checkNetwork = true, catchUp = true) }
+        if (gate.ask()) executor.execute { runBackground(checkNetwork = true, catchUp = true) } else lightCheck()
     }
 
     /**
@@ -506,6 +508,7 @@ object Engine {
                         emitProgress(label ?: "Syncing ${sync.name}", done, total)
                     }
                 },
+                downloading = { done, total -> Downloads.show(app, sync.name, done, total) },
                 options = l.options,
                 journal = local.journal(sync.id),
             )
@@ -523,6 +526,7 @@ object Engine {
             return r
         } finally {
             running = null
+            Downloads.done(app)
             // Every run ends with progress null, even one too short to have shown any
             emitProgress(null)
         }

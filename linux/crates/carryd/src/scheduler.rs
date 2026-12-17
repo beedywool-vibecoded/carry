@@ -162,7 +162,13 @@ pub fn run(daemon: Arc<Daemon>, tx: Sender<Msg>, rx: Receiver<Msg>) {
             }
             Ok(Msg::CatchUp(why)) => {
                 if catches_up(when, why) && !daemon.folders().is_empty() {
-                    plan.catch_up = Some(catch_up_at(now, plan.last_catch_up, plan.catch_up));
+                    let at = catch_up_at(now, plan.last_catch_up, plan.catch_up);
+                    plan.catch_up = Some(at);
+                    // too soon for a full run: the light check goes now, so what another device
+                    // just sent doesn't wait
+                    if at > now && when == When::Change {
+                        plan.timer = Some(now);
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => due(&daemon, &mut plan, when, now),
