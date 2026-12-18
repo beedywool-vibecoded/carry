@@ -90,6 +90,7 @@ function fromWire(w: WireBridge): CarryBridge {
         renameSync: status('renameSync'),
         removeSync: status('removeSync'),
         opened: () => none('opened')({}),
+        pauseSync: status('pauseSync'),
         syncNow: status('syncNow'),
         versions: (o) => w.call('versions', o) as ReturnType<CarryBridge['versions']>,
         setSyncOptions: status('setSyncOptions'),

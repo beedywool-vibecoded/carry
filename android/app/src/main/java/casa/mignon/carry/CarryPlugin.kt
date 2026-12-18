@@ -68,9 +68,10 @@ class CarryPlugin : Plugin() {
 
     private val listener = object : Engine.Listener {
         override fun status(status: JSONObject) = notifyListeners("status", js(status))
-        override fun progress(label: String?, done: Int, total: Int) {
+        override fun progress(label: String?, done: Int, total: Int, id: String?) {
             // Capacitor can't send null: { done: -1 } stands for it (bridge.md)
             val p = if (label == null) JSObject().put("done", -1) else JSObject().put("label", label).put("done", done).put("total", total)
+                .apply { if (id != null) put("id", id) }
             notifyListeners("progress", p)
         }
     }
@@ -302,6 +303,9 @@ class CarryPlugin : Plugin() {
         call.resolve()
         Engine.executor.execute { Engine.opened() }
     }
+
+    @PluginMethod
+    fun pauseSync(call: PluginCall) = async(call) { Engine.pauseSync(call.need("id")) }
 
     @PluginMethod
     fun syncNow(call: PluginCall) = async(call) { Engine.syncNow(call.getString("id")?.takeIf { it.isNotEmpty() }) }

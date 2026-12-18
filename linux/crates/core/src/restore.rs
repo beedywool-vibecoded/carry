@@ -67,6 +67,7 @@ fn restore_inner(r: &Restore) -> Result<State> {
                 label: "Restoring".into(),
                 done: i as u64,
                 total,
+                id: None,
             }));
             if !safe_path(p) {
                 continue;

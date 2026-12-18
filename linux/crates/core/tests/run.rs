@@ -442,9 +442,11 @@ fn many_files_report_progress() {
     let seen = Mutex::new(Vec::new());
     a.sync_with(&s, &|p| seen.lock().unwrap().push(p));
     let seen = seen.into_inner().unwrap();
-    assert_eq!(seen.len(), 13);
-    assert_eq!(seen[11].as_ref().unwrap().done, 12);
-    assert_eq!(seen[12], None);
+    // 0 of 12 before the first file, one per file, then None
+    assert_eq!(seen.len(), 14);
+    assert_eq!(seen[0].as_ref().unwrap().done, 0);
+    assert_eq!(seen[12].as_ref().unwrap().done, 12);
+    assert_eq!(seen[13], None);
 }
 
 #[test]
@@ -945,4 +947,37 @@ fn two_runs_on_the_same_file_at_the_same_moment() {
             assert_eq!(held, versions);
         }
     }
+}
+
+#[test]
+fn a_paused_run_stops_and_the_next_goes_on() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let s = MemStorage::new(StorageKind::Nextcloud);
+    let mut a = Device::new("deva");
+    for i in 0..12 {
+        a.write(&format!("f{i}.srm"), format!("{i}").as_bytes(), T1);
+    }
+    let done = AtomicU64::new(0);
+    let seen = Mutex::new(Vec::new());
+    let progress = |p: Option<Progress>| {
+        if let Some(p) = p {
+            done.store(p.done, Ordering::SeqCst);
+            seen.lock().unwrap().push((p.done, p.total));
+        }
+    };
+    let stop = || done.load(Ordering::SeqCst) >= 3;
+    let skip = Skip::new(&Vec::<String>::new());
+    let mut ctx = Ctx::new(&s, SYNC, a.dir.path(), a.id, &skip);
+    ctx.now = &now;
+    ctx.progress = &progress;
+    ctx.stop = &stop;
+    let err = run(&ctx, &a.base).unwrap_err();
+    assert_eq!(err.code, Code::Cancelled);
+    // the first event says how many there are before any file goes
+    assert_eq!(seen.lock().unwrap()[0], (0, 12));
+    assert!(s.get(&state_path(SYNC)).unwrap().is_none());
+    // the next run (rechecking what was sent) finishes
+    a.recheck = true;
+    a.sync(&s);
+    assert_eq!(state(&s).files.len(), 12);
 }

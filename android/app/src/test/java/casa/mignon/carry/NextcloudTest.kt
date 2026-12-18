@@ -54,19 +54,28 @@ class NextcloudTest {
     }
 
     @Test
-    fun uploadMakesMissingFoldersOneLevelAtATime() {
+    fun uploadMakesOnlyTheMissingFolders() {
+        // PUT: missing folder; MKCOL files/: its parent is missing too; MKCOL k/: syncs/ is there
         enqueue(409)
-        repeat(4) { enqueue(201) }
+        enqueue(409)
+        enqueue(201)
+        enqueue(201)
         enqueue(201)
         nc.upload("syncs/k/files/a.srm", Source(3) { "abc".byteInputStream() })
-        val reqs = (1..6).map { server.takeRequest() }
-        assertEquals(listOf("PUT", "MKCOL", "MKCOL", "MKCOL", "MKCOL", "PUT"), reqs.map { it.method })
-        assertEquals(listOf("$root/", "$root/syncs/", "$root/syncs/k/", "$root/syncs/k/files/"), reqs.subList(1, 5).map { it.path })
-        assertEquals("abc", reqs[5].body.readUtf8())
+        val reqs = (1..5).map { server.takeRequest() }
+        assertEquals(listOf("PUT", "MKCOL", "MKCOL", "MKCOL", "PUT"), reqs.map { it.method })
+        assertEquals(listOf("$root/syncs/k/files/", "$root/syncs/k/", "$root/syncs/k/files/"), reqs.subList(1, 4).map { it.path })
+        assertEquals("abc", reqs[4].body.readUtf8())
         // Known folders aren't made again
         enqueue(201)
         nc.upload("syncs/k/files/b.srm", Source(1) { "b".byteInputStream() })
         assertEquals("PUT", server.takeRequest().method)
+        // A new folder deep down: one MKCOL, not the whole path again
+        enqueue(409)
+        enqueue(201)
+        enqueue(201)
+        nc.upload("syncs/k/files/title/c.srm", Source(1) { "c".byteInputStream() })
+        assertEquals(listOf("PUT", "MKCOL", "PUT"), (1..3).map { server.takeRequest().method })
     }
 
     @Test
@@ -156,11 +165,11 @@ class NextcloudTest {
         assertEquals("T", r.getHeader("Overwrite"))
         // Missing parent folder: made, then the move again
         enqueue(409)
-        repeat(2) { enqueue(201) }
+        enqueue(201)
         enqueue(201)
         nc.copy("x", "v/x")
-        // COPY, MKCOL Carry/, MKCOL Carry/v/, COPY again
-        assertEquals(listOf("COPY", "MKCOL", "MKCOL", "COPY"), (1..4).map { server.takeRequest().method })
+        // COPY, MKCOL Carry/v/, COPY again
+        assertEquals(listOf("COPY", "MKCOL", "COPY"), (1..3).map { server.takeRequest().method })
         // A file already gone: nothing to move
         enqueue(404)
         assertFalse(nc.move("gone", "v/gone"))

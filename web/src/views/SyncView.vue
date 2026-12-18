@@ -20,6 +20,7 @@ import SwitchRow from '@beedywool/kit/components/SwitchRow.vue';
 import M3Reveal from '@beedywool/kit/components/M3Reveal.vue';
 import AddSyncDialog from '@/components/AddSyncDialog.vue';
 import PassphraseDialog from '@/components/PassphraseDialog.vue';
+import RunProgress from '@/components/RunProgress.vue';
 import { act, state } from '@/lib/state';
 import { carry } from '@/lib/native';
 import { iconOf } from '@/lib/presets';
@@ -255,6 +256,7 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
                 <M3Menu :items="menu" label="More" />
             </div>
         </div>
+        <RunProgress v-if="x.state === 'syncing'" :id="x.id" class="page-run" />
 
         <section v-if="x.locked" class="card note-card">
             <Icon name="lock" />
@@ -515,4 +517,8 @@ const REASON_ICONS = { replaced: 'history', removed: 'remove', conflict: 'confli
 </style>
 
 <!-- The kit cards' row layout (design.md §5): Carry's cards use the same .setting rows -->
-<style scoped src="@beedywool/kit/components/settingRows.css"></style>
+<style scoped src="@beedywool/kit/components/settingRows.css">
+.page-run {
+    margin: 0 0 16px;
+}
+</style>

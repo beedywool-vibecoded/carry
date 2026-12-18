@@ -32,6 +32,9 @@ pub struct Progress {
     pub label: String,
     pub done: u64,
     pub total: u64,
+    /// The sync whose run this is (a sync's run only; the daemon sets it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 pub type ProgressFn<'a> = &'a (dyn Fn(Option<Progress>) + Sync);
@@ -56,6 +59,9 @@ pub struct Ctx<'a> {
     /// The last run may have been cut off between its uploads and its state.json write: before
     /// replacing a file, check whether the storage already holds this very content.
     pub recheck: bool,
+    /// Checked before each file: true stops the run there (`Cancelled`, "Paused."). The next run
+    /// goes on with `recheck`, so what was sent isn't sent again.
+    pub stop: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl<'a> Ctx<'a> {
@@ -81,6 +87,7 @@ impl<'a> Ctx<'a> {
             keep_deleted: true,
             key: None,
             recheck: false,
+            stop: &|| false,
         }
     }
 
@@ -291,7 +298,22 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
         .count();
     let mut done = 0;
 
+    if total >= PROGRESS_FROM {
+        (ctx.progress)(Some(Progress {
+            label: ctx.label.to_string(),
+            done: 0,
+            total: total as u64,
+            id: None,
+        }));
+    }
     for step in &steps {
+        if matches!(
+            step.action,
+            Action::Upload | Action::Download | Action::KeepLocal
+        ) && (ctx.stop)()
+        {
+            return Err(Error::cancelled("Paused."));
+        }
         let p = &step.path;
         if !safe_path(p) {
             // a path that would leave the folder is never written, whoever wrote it
@@ -419,6 +441,7 @@ fn attempt(ctx: &Ctx, base: &Files, memo: &mut Memo) -> Result<Option<Outcome>> 
                     label: ctx.label.to_string(),
                     done,
                     total: total as u64,
+                    id: None,
                 }));
             }
         }

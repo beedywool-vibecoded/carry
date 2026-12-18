@@ -269,4 +269,9 @@ file again or make a version of a file over an identical copy. Each side remembe
 did, its own way: Android keeps a run journal per sync on the phone (`files/journals/<id>.jsonl`,
 cleared once state.json is written); Linux tags every upload with its content (Nextcloud's
 `OC-Checksum` header, Drive's `appProperties`; a keyed tag for encrypted syncs, so no plain hash
-reaches the storage) and checks the tag before replacing a file.
+reaches the storage) and checks the tag before replacing a file. Pause (`pauseSync`) is such a cut:
+the next run goes on from where it stopped.
+
+Nextcloud: a PUT or MOVE whose folder is missing (409, or 404) makes only the missing folders, from
+the deepest up (MKCOL; 409 means its parent is missing too), never the whole path from `Carry/`
+again: a 3DS save sits 10 folders deep.

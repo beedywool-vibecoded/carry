@@ -49,6 +49,7 @@ fn move_inner(
             label: label.clone(),
             done: i as u64,
             total,
+            id: None,
         }));
         let tmp = tmp_dir.join(format!(".carry-move-{}.tmp", random_id(8)));
         let result = (|| {
@@ -89,6 +90,7 @@ fn move_inner(
         label,
         done: total,
         total,
+        id: None,
     }));
     library::update(from, |l| {
         l.moved = Some(Moved {

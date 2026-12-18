@@ -37,6 +37,8 @@ class SyncRunner(
     private val downloading: (done: Int, total: Int) -> Unit = { _, _ -> },
     private val options: SyncOptions = SyncOptions(),
     private val journal: Journal = MemoryJournal(),
+    /** Checked before each file: true stops the run there (CANCELLED); the journal keeps what it did */
+    private val stopped: () -> Boolean = { false },
 ) {
     /** One version folder this run filled: path → (size, why it went there). */
     private class RunVersion(val id: String) {
@@ -219,6 +221,7 @@ class SyncRunner(
         }
 
         for (step in steps) {
+            if (step.action !in QUIET && stopped()) throw CarryException(ErrorCode.CANCELLED, "Paused.")
             val p = step.path
             val l = local[p]
             val r = remote[p]?.takeIf { it.live }

@@ -12,6 +12,8 @@ export const state = reactive({
     status: null as Status | null,
     /** A long task's progress (a move, a restore), null when none */
     progress: null as Progress | null,
+    /** When the sync run in `progress` started being followed, for the time left */
+    since: null as { id: string; at: number; done: number } | null,
 });
 
 let started = false;
@@ -19,7 +21,14 @@ export async function start() {
     if (started) return;
     started = true;
     carry.onStatus((s) => (state.status = s));
-    carry.onProgress((p) => (state.progress = p));
+    carry.onProgress((p) => {
+        // A new run (another sync, or the count going back): the time left starts over
+        if (p?.id && (state.since?.id !== p.id || (state.progress?.done ?? 0) > p.done)) {
+            state.since = { id: p.id, at: Date.now(), done: p.done };
+        }
+        if (!p) state.since = null;
+        state.progress = p;
+    });
     await refresh();
 }
 

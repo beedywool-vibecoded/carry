@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How often a device refreshes its `seen` in carry.json when nothing else changed.
+const PAUSED: &str = "Paused. Tap Sync now to go on.";
+
 const SEEN_EVERY_MS: i64 = 3_600_000;
 /// While a sync waits for an app to close, and for the charger (docs/options.md §4).
 pub const APPS_EVERY: Duration = Duration::from_secs(30);
@@ -199,6 +201,10 @@ pub struct Daemon {
     run_lock: Mutex<()>,
     busy: AtomicBool,
     running: Mutex<Option<String>>,
+    /// The sync whose run stops after its file in progress (pauseSync, removeSync).
+    pausing: Mutex<Option<String>>,
+    /// Syncs automatic runs leave until Sync now (pauseSync); until carryd restarts.
+    paused: Mutex<BTreeSet<String>>,
     events: Arc<dyn Events>,
     pub sched: Mutex<Option<Sender<Msg>>>,
     /// Tests use Google's flow against a local server.
@@ -266,6 +272,8 @@ impl Daemon {
             run_lock: Mutex::new(()),
             busy: AtomicBool::new(false),
             running: Mutex::new(None),
+            pausing: Mutex::new(None),
+            paused: Mutex::new(BTreeSet::new()),
             events,
             sched: Mutex::new(None),
             endpoints: Endpoints::default(),
@@ -479,6 +487,7 @@ impl Daemon {
                     }
                 }
             }
+            "pauseSync" => self.pause_sync(arg(args, "id")?),
             "opened" => {
                 // a device with no folder here (or in 'manual') catches up on nothing: it still needs
                 // the folders list, to show what the other devices added
@@ -716,8 +725,29 @@ impl Daemon {
         Ok(self.status_value())
     }
 
+    /// docs/bridge.md: its run stops after the file in progress, automatic runs leave it until
+    /// Sync now.
+    fn pause_sync(&self, id: &str) -> Result<Value> {
+        self.pause(id);
+        if let Some(l) = self.cfg.lock().unwrap().syncs.get_mut(id) {
+            l.held = PAUSED.into();
+        }
+        self.emit_status();
+        Ok(self.status_value())
+    }
+
+    fn pause(&self, id: &str) {
+        self.paused.lock().unwrap().insert(id.to_string());
+        if self.running.lock().unwrap().as_deref() == Some(id) {
+            *self.pausing.lock().unwrap() = Some(id.to_string());
+        }
+    }
+
     fn remove_sync(&self, id: &str, everywhere: bool) -> Result<Value> {
+        // its run going on stops first, so this doesn't wait for the whole folder
+        self.pause(id);
         let _g = self.run_lock.lock().unwrap();
+        self.paused.lock().unwrap().remove(id);
         if everywhere {
             let storage = self.storage().ok_or_else(no_storage)?;
             let lib = library::update(storage.as_ref(), |l| {
@@ -1043,6 +1073,7 @@ impl Daemon {
             lib.syncs
                 .iter()
                 .filter(|e| c.syncs.get(&e.id).is_some_and(|l| !l.held.is_empty()))
+                .filter(|e| !self.paused.lock().unwrap().contains(&e.id))
                 .cloned()
                 .collect()
         };
@@ -1166,6 +1197,15 @@ impl Daemon {
                     continue;
                 }
             };
+            if gated && self.paused.lock().unwrap().contains(&entry.id) {
+                continue;
+            }
+            if !gated
+                && self.paused.lock().unwrap().remove(&entry.id)
+                && let Some(l) = self.cfg.lock().unwrap().syncs.get_mut(&entry.id)
+            {
+                l.held.clear();
+            }
             let hold = if gated { self.hold(entry) } else { None };
             if let Some(l) = self.cfg.lock().unwrap().syncs.get_mut(&entry.id) {
                 l.held = hold.as_ref().map(|h| h.0.clone()).unwrap_or_default();
@@ -1193,6 +1233,7 @@ impl Daemon {
                     }
                 }
                 Err(e) if is_fatal(&e) => return Err(e),
+                Err(e) if e.code == Code::Cancelled => {}
                 Err(e) => report.errors.push((entry.name.clone(), e)),
             }
         }
@@ -1268,7 +1309,14 @@ impl Daemon {
         let mut ctx = Ctx::new(storage, id, std::path::Path::new(folder), &device, &skip);
         ctx.keep_versions = keep;
         ctx.label = label;
-        let progress = |p| self.emit_progress(p);
+        let progress = |p: Option<Progress>| {
+            self.emit_progress(p.map(|p| Progress {
+                id: Some(entry.id.clone()),
+                ..p
+            }))
+        };
+        let stop = || self.pausing.lock().unwrap().as_deref() == Some(entry.id.as_str());
+        ctx.stop = &stop;
         ctx.progress = &progress;
         ctx.mode = if fresh { Mode::Both } else { local.mode };
         ctx.keep_deleted = local.keep_deleted;
@@ -1276,6 +1324,20 @@ impl Daemon {
         ctx.recheck = recheck;
         let result = carry_core::run::run(&ctx, &base);
         *self.running.lock().unwrap() = None;
+        {
+            let mut p = self.pausing.lock().unwrap();
+            if p.as_deref() == Some(entry.id.as_str()) {
+                *p = None;
+            }
+        }
+        if result.as_ref().is_err_and(|e| e.code == Code::Cancelled) && !fresh {
+            // the next run checks what this one already sent, and doesn't send it again
+            self.ran.lock().unwrap().remove(id);
+            if let Some(l) = self.cfg.lock().unwrap().syncs.get_mut(id) {
+                l.held = PAUSED.into();
+            }
+            return result;
+        }
         if fresh {
             return result;
         }

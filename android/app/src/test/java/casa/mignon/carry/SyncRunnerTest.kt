@@ -2,6 +2,7 @@ package casa.mignon.carry
 
 import casa.mignon.carry.core.Action
 import casa.mignon.carry.core.CarryException
+import casa.mignon.carry.core.ErrorCode
 import casa.mignon.carry.core.Crypto
 import casa.mignon.carry.core.FileEntry
 import casa.mignon.carry.core.Journal
@@ -574,6 +575,27 @@ class SyncRunnerTest {
         assertEquals(listOf("big.bin"), v.files)
         assertEquals("v1", storage.text(Layout.versionFile(id, v.id, "big.bin")))
         assertTrue("cleared once state.json is written", journal.kept.isEmpty())
+    }
+
+    @Test
+    fun aPausedRunGoesOnWhereItStopped() {
+        val a = Device("dA")
+        for (i in 1..5) a.write("f$i.srm", "$i")
+        val journal = MemoryJournal()
+        var sent = 0
+        val runner = SyncRunner(storage, "dA", 10, { clock }, progress = { d, _ -> sent = d }, journal = journal, stopped = { sent >= 2 })
+        try {
+            runner.run(id, a.folder, Skip(), a.base)
+            fail("a paused run stops")
+        } catch (e: CarryException) {
+            assertEquals(ErrorCode.CANCELLED, e.code)
+        }
+        assertEquals("nothing is written to state.json yet", null, storage.files[Layout.state(id)])
+        assertEquals(2, storage.uploads.size)
+        val r = SyncRunner(storage, "dA", 10, { clock }, journal = journal).run(id, a.folder, Skip(), a.base)
+        assertEquals(5, r.state.liveFiles().size)
+        // The 2 files sent before the pause aren't sent again
+        assertEquals(5, storage.uploads.size)
     }
 
     @Test

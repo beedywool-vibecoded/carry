@@ -17,7 +17,13 @@ platform carries it. The sync rules themselves are in [sync.md](sync.md).
 - Two events: `status` (a whole `Status`, after anything changed: a run started or ended, a setting,
   a sync added on another device and seen at the last run) and `progress` (`Progress`, or `null` when
   the long task is over). Labels: "Copying to Google Drive" / "Copying to Nextcloud" (`moveStorage`),
-  "Restoring" (`restore`), "Syncing <name>" (a run of 10 files or more).
+  "Restoring" (`restore`), "Syncing <name>" (a run of 10 files or more: a first event `0 of N`
+  before any file, then one per file, with `id`, the sync's, so its card and page show the bar,
+  the percentage, the time left and Pause).
+- `pauseSync` answers at once: the sync's run going on stops after the file in progress (its run
+  fails inside with `cancelled`, never shown), and automatic runs leave it, waiting "Paused. Tap
+  Sync now to go on.", until Sync now or the native side starts again. `removeSync` pauses the
+  sync's run first, so it doesn't wait for a whole folder.
 - `Status.moved` is set whenever the connected library's carry.json has `moved`. `versions` answers
   newest first. `searchPcGames` on Android rejects with `io`: "PC games are on Linux only."
 - Times are ms since epoch, sizes in bytes. Paths are the platform's absolute paths.

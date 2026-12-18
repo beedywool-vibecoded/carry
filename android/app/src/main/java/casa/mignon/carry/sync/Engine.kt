@@ -61,6 +61,7 @@ object Engine {
     /** carry.json's `seen` is written at most this often (every device writing it each run would clash) */
     private const val SEEN_EVERY_MS = 3600_000L
     private const val LOOK_MS = 15_000L
+    private const val PAUSED = "Paused. Tap Sync now to go on."
     /** A change the watcher sees this soon after Carry wrote that file is Carry's own */
     private val FATAL = setOf(ErrorCode.AUTH, ErrorCode.OFFLINE, ErrorCode.SPACE)
 
@@ -71,6 +72,10 @@ object Engine {
     val executor: ExecutorService = Executors.newCachedThreadPool()
     private val lock = ReentrantLock()
     @Volatile private var running: String? = null
+    /** The sync whose run stops after its file in progress (pauseSync, removeSync) */
+    @Volatile private var pausing: String? = null
+    /** Syncs automatic runs skip until Sync now (pauseSync); this process only */
+    private val paused: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var busy = false
     private var storage: Storage? = null
     private var storageKey: String? = null
@@ -89,7 +94,8 @@ object Engine {
 
     interface Listener {
         fun status(status: JSONObject)
-        fun progress(label: String?, done: Int, total: Int)
+        /** [id]: the sync whose run this is */
+        fun progress(label: String?, done: Int, total: Int, id: String?)
     }
 
     private val listeners = CopyOnWriteArrayList<Listener>()
@@ -113,7 +119,8 @@ object Engine {
         listeners.forEach { it.status(s) }
     }
 
-    internal fun emitProgress(label: String?, done: Int = -1, total: Int = 0) = listeners.forEach { it.progress(label, done, total) }
+    internal fun emitProgress(label: String?, done: Int = -1, total: Int = 0, id: String? = null) =
+        listeners.forEach { it.progress(label, done, total, id) }
 
     internal fun now() = System.currentTimeMillis()
 
@@ -213,6 +220,7 @@ object Engine {
     private fun waitingFor(id: String, l: LocalSync, locked: Boolean): String = when {
         l.folder == null -> ""
         locked -> "Waiting for the passphrase."
+        id in paused -> PAUSED
         wifiWait && local.settings.wifiOnly -> "Waiting for Wi-Fi."
         waits[id] != null -> waits[id]!!
         l.waiting -> "Waiting for a file to be written."
@@ -491,6 +499,9 @@ object Engine {
                 continue
             }
             waits.remove(sync.id)
+            // Paused: automatic runs leave it; Sync now goes on with it
+            if (automatic && sync.id in paused) continue
+            paused.remove(sync.id)
             if (sync.encrypted && local.key(sync.id) == null) continue
             val preset = presets.firstOrNull { it.id == sync.preset }
             if (automatic && settings.pauseWhilePlaying && preset != null && preset.apps.isNotEmpty()) {
@@ -506,6 +517,7 @@ object Engine {
                 if (automatic) tell(sync, r, lib)
             } catch (e: Exception) {
                 val c = asCarry(e)
+                if (c.code == ErrorCode.CANCELLED && sync.id in paused) continue
                 local.updateSync(sync.id) { it.copy(error = c.message ?: "", waiting = false) }
                 if (first == null) first = c
                 if (c.code in FATAL) fatal = c
@@ -532,12 +544,13 @@ object Engine {
                 progress = { done, total ->
                     if (label != null || total >= BIG_RUN || shown) {
                         shown = true
-                        emitProgress(label ?: "Syncing ${sync.name}", done, total)
+                        emitProgress(label ?: "Syncing ${sync.name}", done, total, sync.id)
                     }
                 },
                 downloading = { done, total -> Downloads.show(app, sync.name, done, total) },
                 options = l.options,
                 journal = local.journal(sync.id),
+                stopped = { pausing == sync.id },
             )
             val r = runner.run(sync.id, FileFolder(File(l.folder!!), ownWrites), skip, local.base(sync.id))
             local.setBase(sync.id, r.base)
@@ -553,6 +566,7 @@ object Engine {
             return r
         } finally {
             running = null
+            if (pausing == sync.id) pausing = null
             Downloads.done(app)
             // Every run ends with progress null, even one too short to have shown any
             emitProgress(null)
@@ -682,7 +696,17 @@ object Engine {
         return status().also { emitStatus() }
     }
 
+    /** docs/bridge.md: its run stops after the file in progress, automatic runs leave it until Sync now. */
+    fun pauseSync(id: String): JSONObject {
+        paused += id
+        if (running == id) pausing = id
+        return status().also { emitStatus() }
+    }
+
     fun removeSync(id: String, everywhere: Boolean): JSONObject {
+        // Its run going on stops first, so this doesn't wait for the whole folder
+        paused += id
+        if (running == id) pausing = id
         withLock {
             val s = requireStorage()
             forget(id)
@@ -692,6 +716,7 @@ object Engine {
             }
             if (everywhere) s.delete(Layout.sync(id))
         }
+        paused -= id
         Triggers.apply(app)
         return status().also { emitStatus() }
     }

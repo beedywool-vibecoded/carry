@@ -16,6 +16,7 @@ import AddSyncDialog from '@/components/AddSyncDialog.vue';
 import SyncCard from '@/components/SyncCard.vue';
 import AccessNote from '@/components/AccessNote.vue';
 import MovedNote from '@/components/MovedNote.vue';
+import UpdateNote from '@/components/UpdateNote.vue';
 import { act, state } from '@/lib/state';
 import { carry } from '@/lib/native';
 import type { SyncInfo } from '@/lib/bridge';
@@ -79,6 +80,7 @@ async function setUp(x: SyncInfo) {
                 </div>
             </div>
 
+            <UpdateNote />
             <Collapse><MovedNote v-if="s.moved" /></Collapse>
             <Collapse><AccessNote v-if="!s.access.files" kind="files" /></Collapse>
 

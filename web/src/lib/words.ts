@@ -30,6 +30,30 @@ export const REASONS: Record<Version['reason'], string> = {
 
 export const filesText = (n: number) => (n === 1 ? '1 file' : `${n} files`);
 
+/** "42 of 289 files · 15% · about 3 min left"; [leftMs] null while it's too early to say */
+export function progressText(done: number, total: number, leftMs: number | null): string {
+    const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
+    let s = `${done} of ${filesText(total)} · ${pct}%`;
+    if (leftMs !== null) {
+        const min = Math.round(leftMs / 60_000);
+        if (min < 1) s += ' · less than a minute left';
+        else if (min < 90) s += ` · about ${min} min left`;
+        else s += ` · about ${Math.round(min / 60)} h left`;
+    }
+    return s;
+}
+
+/**
+ * Time left from how fast the run went since it started: null before 3 files and 5 s, so the first,
+ * often slower, files don't make a wild guess.
+ */
+export function timeLeft(start: { at: number; done: number }, done: number, total: number, now: number): number | null {
+    const went = done - start.done;
+    const ms = now - start.at;
+    if (went < 3 || ms < 5000) return null;
+    return ((total - done) * ms) / went;
+}
+
 /** "cloud.example.com" → "https://cloud.example.com"; null when it can't be an address */
 export function serverAddress(input: string): string | null {
     let v = input.trim();

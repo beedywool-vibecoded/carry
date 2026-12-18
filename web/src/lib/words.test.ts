@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { folderText, serverAddress, stateText } from './words.ts';
+import { folderText, progressText, serverAddress, stateText, timeLeft } from './words.ts';
 import type { SyncInfo } from './bridge.ts';
 
 test('a Nextcloud address gets https and loses its trailing slash', () => {
@@ -73,4 +73,21 @@ test('a waiting or locked sync says why', () => {
         stateText(l, () => ''),
         'Locked: needs its passphrase'
     );
+});
+
+test('the progress line of a run', () => {
+    assert.equal(progressText(42, 289, null), '42 of 289 files · 14%');
+    assert.equal(progressText(42, 289, 3 * 60_000), '42 of 289 files · 14% · about 3 min left');
+    assert.equal(progressText(280, 289, 20_000), '280 of 289 files · 96% · less than a minute left');
+    assert.equal(progressText(1, 5000, 3 * 3600_000), '1 of 5000 files · 0% · about 3 h left');
+});
+
+test('the time left waits for a few files, then follows the pace', () => {
+    const start = { at: 0, done: 0 };
+    assert.equal(timeLeft(start, 2, 100, 60_000), null);
+    assert.equal(timeLeft(start, 10, 100, 2000), null);
+    // 10 files in 20 s: 90 left take 180 s
+    assert.equal(timeLeft(start, 10, 100, 20_000), 180_000);
+    // followed from file 40 on: only the files since count
+    assert.equal(timeLeft({ at: 0, done: 40 }, 50, 100, 10_000), 50_000);
 });

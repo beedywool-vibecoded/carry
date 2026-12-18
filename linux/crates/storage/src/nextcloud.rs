@@ -251,31 +251,20 @@ impl Nextcloud {
             .uri(self.url(path))
     }
 
-    /// Creates `dir` and the folders above it, one level at a time (WebDAV has no "mkdir -p").
-    fn mkdirs(&self, dir: &str) -> Result<()> {
-        let mut prefix = String::new();
-        let parts: Vec<&str> = if dir.is_empty() {
-            vec![]
-        } else {
-            dir.split('/').collect()
-        };
-        for level in std::iter::once("").chain(parts) {
-            if !level.is_empty() {
-                if !prefix.is_empty() {
-                    prefix.push('/');
-                }
-                prefix.push_str(level);
-            }
-            if self.dirs.lock().unwrap().contains(&prefix) {
-                continue;
-            }
-            let resp = self.send(self.request("MKCOL", &prefix), b"")?;
-            // 405: it exists already
-            if resp.status().as_u16() != 405 {
-                check(&resp)?;
-            }
-            self.dirs.lock().unwrap().insert(prefix.clone());
+    /// The server said `dir` is missing (another device may have removed it, or it's new): only
+    /// the missing levels are made, from the deepest up, not the whole path from the top again.
+    fn remake(&self, dir: &str) -> Result<()> {
+        self.forget_dirs(dir);
+        let mut resp = self.send(self.request("MKCOL", dir), b"")?;
+        if resp.status().as_u16() == 409 && !dir.is_empty() {
+            self.remake(Self::parent(dir))?;
+            resp = self.send(self.request("MKCOL", dir), b"")?;
         }
+        // 405: it exists already
+        if resp.status().as_u16() != 405 {
+            check(&resp)?;
+        }
+        self.dirs.lock().unwrap().insert(dir.to_string());
         Ok(())
     }
 
@@ -295,11 +284,7 @@ impl Nextcloud {
                 // Nextcloud says 404 (not 409) when the target's folder is missing: make it once,
                 // then 404 means the file itself isn't there
                 404 if !first => return Ok(false),
-                404 | 409 if first => {
-                    // another device may have removed any folder above it: all cached folders go
-                    self.forget_dirs("");
-                    self.mkdirs(Self::parent(to))?
-                }
+                404 | 409 if first => self.remake(Self::parent(to))?,
                 _ => return check(&resp).map(|_| true),
             }
         }
@@ -362,9 +347,7 @@ impl Nextcloud {
             if (code == 409 || code == 404) && !made_parents {
                 made_parents = true;
                 // a missing folder above the file (Nextcloud says 404, the RFC says 409)
-                // another device may have removed any folder above it: all cached folders go
-                self.forget_dirs("");
-                self.mkdirs(Self::parent(path))?;
+                self.remake(Self::parent(path))?;
                 continue;
             }
             if code == 412 {

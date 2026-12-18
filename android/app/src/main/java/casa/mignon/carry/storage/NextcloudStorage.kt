@@ -118,7 +118,7 @@ class NextcloudStorage(
                 if (replaces) throw StaleException()
                 continue
             }
-            mkdirs(parentOf(path), fresh = true)
+            remake(parentOf(path))
             madeParents = true
         }
     }
@@ -145,7 +145,7 @@ class NextcloudStorage(
             }
             if (code == 0) return true
             if (code == 404) return false
-            mkdirs(parentOf(to), fresh = true)
+            remake(parentOf(to))
             madeParents = true
         }
     }
@@ -208,6 +208,25 @@ class NextcloudStorage(
             }
             folders += p
         }
+    }
+
+    /**
+     * The server said [dir] is missing (another device may have removed it, or it's new): only the
+     * missing levels are made, from the deepest up, not the whole path from the top again.
+     */
+    private fun remake(dir: String) {
+        synchronized(folders) { folders.removeAll { it == dir || it.startsWith("$dir/") } }
+        val mkcol = { http.call({ req(url(dir, folder = true)).method("MKCOL", null).build() }) { r -> r.code } }
+        var code = mkcol()
+        if (code == 409 && dir.isNotEmpty()) {
+            remake(parentOf(dir))
+            code = mkcol()
+        }
+        // 405: it exists already
+        if (code !in 200..299 && code != 405) {
+            throw CarryException(ErrorCode.IO, Messages.io(kind), java.io.IOException("HTTP $code MKCOL $dir"))
+        }
+        folders += dir
     }
 
     private fun parentOf(path: String) = path.substringBeforeLast('/', "")

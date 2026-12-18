@@ -5,6 +5,7 @@ import { computed } from 'vue';
 import Icon from '@beedywool/kit/components/Icon.vue';
 import ShapeLoader from '@beedywool/kit/components/ShapeLoader.vue';
 import { ago, formatBytes } from '@beedywool/kit/lib/format';
+import RunProgress from '@/components/RunProgress.vue';
 import { iconOf } from '@/lib/presets';
 import { folderText, stateText } from '@/lib/words';
 import type { SyncInfo } from '@/lib/bridge';
@@ -27,6 +28,7 @@ const size = computed(() => `${x.value.files} ${x.value.files === 1 ? 'file' : '
             <Icon v-else-if="x.mode === 'send'" v-tip="'Send only'" name="upload" :size="18" class="end muted" />
         </div>
         <div :class="x.state === 'error' ? 'bad' : ''">{{ line }}</div>
+        <RunProgress v-if="x.state === 'syncing'" :id="x.id" />
         <div class="muted small path">{{ folderText(x.folder) }}</div>
         <div class="muted small">
             {{ size }}<template v-if="x.devices.length"> · also on {{ x.devices.join(', ') }}</template>

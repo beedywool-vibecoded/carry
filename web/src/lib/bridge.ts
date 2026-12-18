@@ -151,6 +151,8 @@ export interface Progress {
     label: string;
     done: number;
     total: number;
+    /** The sync whose run this is (a sync's run only, not a move or a restore) */
+    id?: string;
 }
 
 export type ErrorCode =
@@ -183,10 +185,17 @@ export interface CarryBridge {
     /** Set up (or change) this device's folder for a sync */
     setFolder(o: { id: string; folder: string }): Promise<Status>;
     renameSync(o: { id: string; name: string }): Promise<Status>;
-    /** everywhere: remove it from the library and the storage; else only stop syncing here */
+    /** everywhere: remove it from the library and the storage; else only stop syncing here. A run of
+     * it going on is paused first. */
     removeSync(o: { id: string; everywhere: boolean }): Promise<Status>;
     /** The UI is open or back in front: a catch-up in the background (sync.md), answers at once */
     opened(): Promise<void>;
+    /**
+     * Its run going on stops after the file in progress; automatic runs skip it (waiting "Paused.
+     * Tap Sync now to go on.") until Sync now, or until Carry starts again. Nothing is lost: the
+     * next run goes on from where this one stopped.
+     */
+    pauseSync(o: { id: string }): Promise<Status>;
     /** A run now (one sync, or all), on any network; resolves when it is done */
     syncNow(o: { id?: string }): Promise<Status>;
     versions(o: { id: string }): Promise<{ versions: Version[] }>;

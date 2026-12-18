@@ -19,6 +19,8 @@ import type {
     Version,
 } from './bridge';
 
+const PAUSED = 'Paused. Tap Sync now to go on.';
+
 const MIN = 60_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -396,6 +398,12 @@ export function fakeBridge(): CarryBridge {
                     s.folder = null;
                     s.state = 'off';
                 }
+            }),
+        pauseSync: ({ id }) =>
+            done(() => {
+                const s = find(id);
+                s.state = 'waiting';
+                s.waiting = PAUSED;
             }),
         async opened() {},
         async syncNow({ id }) {
